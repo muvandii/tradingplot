@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="tradingplot — interactive TradingView-inspired OHLCV charts for Python with Bokeh.">
+  <title>tradingplot · interactive Python charting</title>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+<header>
+  <div class="nav">
+    <a class="brand" href="index.html">tradingplot<span>.</span></a>
+    <nav aria-label="Documentation">
+      <a href="index.html" aria-current="page">Overview</a>
+      <a href="installation.html">Installation</a>
+      <a href="api.html">API reference</a>
+      <a href="../examples/_output/index.html">Examples</a>
+    </nav>
+  </div>
+</header>
+<main>
+  <section class="hero">
+    <div class="eyebrow">Python · Bokeh · OHLCV</div>
+    <h1>Interactive charts,<br>without leaving Python.</h1>
+    <p class="lead">TradingView-inspired candlestick charts with technical indicators, position tools, trade markers and market-structure annotations. Built for standalone scripts and Jupyter notebooks.</p>
+    <div class="hero-actions">
+      <a class="button primary" href="installation.html">Install &amp; quick start</a>
+      <a class="button" href="api.html">Browse the API</a>
+      <a class="button" href="../examples/_output/index.html">Open examples</a>
+    </div>
+  </section>
+
+  <div class="callout">
+    <strong>Visualization only.</strong> tradingplot renders data and trades; it does not execute orders, run a backtester, or make trading decisions. The optional backtesting integration only consumes a <code>stats["_trades"]</code> DataFrame.
+  </div>
+
+  <section>
+    <h2>Quick start</h2>
+    <pre><code>import tradingplot as tp
+
+chart = tp.Chart(data, theme="dark", volume=True)
+chart.add_indicator("EMA", data["Close"], period=21)
+chart.add_indicator("RSI", data["Close"], period=14)
+chart.add_long_position(
+    entry=2450, sl=2440, tp=2470,
+    entry_time=data.index[20], exit_time=data.index[60],
+)
+chart.show()          # browser in scripts, inline in Jupyter
+chart.save("chart.html")</code></pre>
+    <p class="muted">Here <code>data</code> is an OHLCV <code>pandas.DataFrame</code>. See the <a href="installation.html#data-contract">data contract</a> for accepted columns and indexes.</p>
+  </section>
+
+  <section>
+    <h2>What you can build</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>Core chart</h3>
+        <p>Candles, volume, dark/light themes, zoom, pan, crosshair and synchronized panels.</p>
+      </article>
+      <article class="card">
+        <h3>Technical indicators</h3>
+        <p>SMA, EMA, Bollinger Bands, VWAP, ATR, RSI and MACD, plus custom registered indicators.</p>
+      </article>
+      <article class="card">
+        <h3>Positions &amp; trades</h3>
+        <p>Long/short zones with profit and risk labels, entry lines, info panels and realized PnL.</p>
+      </article>
+      <article class="card">
+        <h3>Annotations</h3>
+        <p>Signals, support/resistance, trendlines, Fibonacci, FVG, BOS/CHoCH and text.</p>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <h2>Explore the examples</h2>
+    <p class="muted">Generate the self-contained chart gallery with <code>python examples/render_all.py</code>. Generated HTML stays out of Git.</p>
+    <div class="grid">
+      <article class="card"><h3><a href="../examples/_output/with_annotations.html">Annotations</a></h3><p>Signals, S/R, a swing trendline, Fibonacci, detected FVGs and structure breaks.</p></article>
+      <article class="card"><h3><a href="../examples/_output/with_backtesting.html">Backtesting.py</a></h3><p>A real strategy run visualized from <code>stats["_trades"]</code>.</p></article>
+      <article class="card"><h3><a href="../examples/_output/with_positions.html">Position tools</a></h3><p>Overlapping long/short positions, per-zone styling and exit markers.</p></article>
+      <article class="card"><h3><a href="../examples/_output/with_indicators.html">Indicators</a></h3><p>Overlays, sub-panels and a custom WMA indicator.</p></article>
+    </div>
+  </section>
+
+  <section>
+    <h2>Small API, composable layers</h2>
+    <p>Start with <code>tp.Chart</code>, then add only what you need. Every <code>add_*</code> method returns a handle for the created model or renderers, while <code>chart.indicators</code>, <code>chart.positions</code>, <code>chart.trades</code> and <code>chart.annotations</code> expose the chart's records.</p>
+    <p><a href="api.html">Read the complete API reference →</a></p>
+  </section>
+</main>
+<footer>
+  <span>tradingplot 0.6.0 · Python 3.10+ · Bokeh 3.x</span> ·
+  <a href="../README.md">README</a> · <a href="https://github.com/muvandii/tradingplot">Source</a>
+</footer>
+</body>
+</html>

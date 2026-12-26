@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="tradingplot API reference: Chart, indicators, positions, trades, annotations, themes and helpers.">
+  <title>API reference · tradingplot</title>
+  <link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+<header>
+  <div class="nav">
+    <a class="brand" href="index.html">tradingplot<span>.</span></a>
+    <nav aria-label="Documentation">
+      <a href="index.html">Overview</a>
+      <a href="installation.html">Installation</a>
+      <a href="api.html" aria-current="page">API reference</a>
+      <a href="../examples/_output/index.html">Examples</a>
+    </nav>
+  </div>
+</header>
+<main>
+  <div class="eyebrow">Reference · version 0.6.0</div>
+  <h1>API reference</h1>
+  <p class="lead">The public surface is exported from <code>import tradingplot as tp</code>. Methods mutate the chart's Bokeh layout and return handles; they do not modify the input OHLCV DataFrame.</p>
+  <div class="callout"><strong>Coordinate convention:</strong> times may be datetime-like values or integer bar indices into the chart data. Prices are numeric. Rendering options generally accept Bokeh/CSS colors, dash names (<code>solid</code>, <code>dashed</code>, <code>dotted</code>, <code>dotdash</code>, <code>dashdot</code>) and opacity in <code>(0, 1]</code>.</div>
+
+  <section id="chart">
+    <h2><code>Chart</code></h2>
+    <div class="signature">Chart(data, *, theme="dark", volume=True, title=None, width=1200, height=520,
+     volume_height=None, indicator_height=170, bull_color=None, bear_color=None,
+     wick_color=None, candle_width_fraction=0.7,
+     tools="pan,wheel_zoom,box_zoom,crosshair,reset,save", output_backend="webgl")</div>
+    <p>Validates and normalizes OHLCV data, creates the price figure, and optionally creates a volume subplot. <code>theme</code> accepts <code>"dark"</code>, <code>"light"</code> or a <code>Theme</code>. <code>output_backend</code> accepts <code>"webgl"</code> (default) or <code>"canvas"</code>.</p>
+    <p>Properties: <code>figure</code>, <code>volume_figure</code>, <code>source</code>, <code>theme</code>, <code>data</code> (a copy), <code>indicators</code>, <code>positions</code>, <code>trades</code>, <code>annotations</code>, and <code>bar_width</code>. <code>len(chart)</code> is the number of input rows.</p>
+
+    <article class="method" id="add-indicator">
+      <h3><code>add_indicator(name, data=None, *, label=None, color=None, width=1.6, style="solid", alpha=1.0, panel=None, panel_height=None, y_label=None, legend=True, **params)</code></h3>
+      <p>Compute and render a registered indicator. <code>data</code> may be a Series indexed like the chart or a same-length 1-D array; when omitted, OHLCV inputs are taken from the chart. <code>panel=None</code> uses the registry default; <code>panel=False</code>/<code>"main"</code> forces an overlay and <code>panel=True</code>/<code>"new"</code> forces a sub-panel. Extra keyword arguments are indicator parameters such as <code>period=21</code>, <code>num_std=2</code>, <code>anchor="W"</code>, or <code>fast=12, slow=26, signal=9</code>. Returns an <code>Indicator</code> handle.</p>
+    </article>
+    <article class="method" id="add-line">
+      <h3><code>add_line(data, *, label=None, color=None, width=1.6, style="solid", alpha=1.0, panel=False, panel_height=None, y_label=None, legend=True)</code></h3>
+      <p>Render an arbitrary line without registering a compute function. Returns an <code>Indicator</code> handle.</p>
+    </article>
+
+    <article class="method" id="positions-api">
+      <h3>Position tools</h3>
+      <div class="signature">add_position(position, *, zone_alpha=0.18, tp_alpha=None, sl_alpha=None,
+     tp_border_color=None, sl_border_color=None, border_width=1.0,
+     entry_line_color=None, entry_line_style="solid", entry_line_width=1.5,
+     line_width=1.2, price_format="{:,.2f}", show_labels=True,
+     show_zone_labels=None, show_info_box=None, show_exit_marker=None, show_hover=True)
+
+add_long_position(entry, sl, tp, entry_time, exit_time, exit_price=None, *, label=None, size=None, **options)
+add_short_position(entry, sl, tp, entry_time, exit_time, exit_price=None, *, label=None, size=None, **options)</div>
+      <p><code>add_position</code> accepts a <code>Position</code> and returns that same model. The convenience methods construct long/short models and accept the same rendering options. For longs, <code>sl &lt; entry &lt; tp</code>; for shorts, <code>tp &lt; entry &lt; sl</code>. Either level may be explicitly <code>None</code> to omit its zone. <code>size</code> is an optional positive number of units; when present, profit/loss amounts use account currency, otherwise they use price units.</p>
+      <p>Each tool draws green TP and red SL zones from entry candle to exit candle, a distinct entry line, zone amount/percentage labels, an information panel, and an actual-exit marker when <code>exit_price</code> is supplied. Planned TP/SL remain at their original levels. Use <code>show_zone_labels</code>, <code>show_info_box</code> and <code>show_exit_marker</code> to control individual layers; <code>show_labels=False</code> suppresses all textual layers.</p>
+    </article>
+
+    <article class="method" id="trades-api">
+      <h3><code>add_trades(trades, *, show_zones=True, show_markers=True, show_labels=False, zone_alpha=0.18, line_width=1.2, marker_size=9, price_format="{:,.2f}")</code></h3>
+      <p>Convert a backtesting.py <code>stats["_trades"]</code> DataFrame and render position zones plus shared entry/exit markers. Returns a <code>list[Trade]</code>. <code>show_labels</code> is off by default to avoid clutter in large backtests. An empty trades frame is a no-op.</p>
+      <div class="signature">add_positions(trades, **options)</div>
+      <p>Alias/flexible helper: a trades DataFrame delegates to <code>add_trades</code>; a list/tuple of <code>Position</code> or <code>Trade</code> objects is also accepted.</p>
+    </article>
+
+    <article class="method" id="annotations-api">
+      <h3>Annotations</h3>
+      <p>All annotation methods return an <code>Annotation</code> handle and append it to <code>chart.annotations</code>. Unless noted, <code>color</code>, <code>style</code>, <code>width</code> and <code>alpha</code> control the drawing; <code>legend=True</code> opts into a clickable legend entry where supported.</p>
+      <div class="signature">add_signals(buy_signals=None, sell_signals=None, *, buy_color=None, sell_color=None,
+     buy_label="Buy", sell_label="Sell", size=10, alpha=0.95, offset=0.3,
+     placement=None, show_hover=True, legend=True)
+
+add_marker(x, y, *, marker="circle", color=None, size=8, alpha=0.95,
+           label=None, show_hover=True, legend=False)
+
+add_hline(price, *, color=None, style="dashed", width=1.0, alpha=0.8,
+          label=None, show_label=True, label_position="right", legend=False)
+
+add_trendline(start, end, *, extend="none", color=None, style="solid",
+              width=1.5, alpha=1.0, label="Trendline", show_hover=True, legend=False)
+
+add_rectangle(left, right, top, bottom, *, color=None, fill_alpha=0.15,
+              line_color=None, line_alpha=0.6, line_width=1.0,
+              label="Zone", show_hover=True, legend=False)</div>
+      <p><code>add_signals</code> accepts boolean masks, price Series, lists of times/bar indices, or <code>(time, price)</code> pairs for each side. <code>add_trendline</code> and <code>add_rectangle</code> use <code>(time, price)</code> points or bar indices; rectangle coordinates are automatically ordered.</p>
+      <div class="signature">add_fvg(start_time, end_time, top, bottom, *, direction=None, color=None,
+     fill_alpha=0.12, line_alpha=0.4, line_width=1.0, label=None,
+     show_hover=True, legend=False)
+
+add_fvgs(fvgs, **options)
+
+add_fibonacci(start, end, *, levels=(0.0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0),
+              color="#e0b040", style="solid", width=1.0, alpha=0.9,
+              extend="right", price_format="{:,.2f}", show_labels=True,
+              label="Fibonacci", legend=False)
+
+add_bos(start, end, *, direction="bullish", label=None, color=None,
+        style="dashed", width=1.5, alpha=0.9, marker=True, show_hover=True, legend=False)
+add_choch(start, end, *, direction="bullish", label=None, color=None,
+          style="dashed", width=1.5, alpha=0.9, marker=True, show_hover=True, legend=False)
+
+add_text(x, y, text, *, color=None, size=10, anchor="center_center",
+         align="center", x_offset=0, y_offset=0, font_style="normal", background=False)</div>
+      <p><code>direction</code> for FVGs is <code>"bullish"</code>, <code>"bearish"</code> or <code>None</code>. <code>add_fvgs</code> consumes mappings returned by <code>find_fvgs</code>. Fibonacci level <code>0</code> is at the swing end and level <code>1</code> at the start; resolved prices are available in <code>annotation.data["levels"]</code>. BOS/CHoCH directions are <code>"bullish"</code> or <code>"bearish"</code>. Text anchors use Bokeh names such as <code>center_center</code>, <code>bottom_left</code> or <code>top_right</code>.</p>
+    </article>
+
+    <article class="method" id="output-api">
+      <h3>Display and output</h3>
+      <div class="signature">show() -> None
+save(filename=None, *, resources="inline", title=None) -> pathlib.Path</div>
+      <p><code>show()</code> delegates to Bokeh for browser or Jupyter display. <code>save()</code> writes HTML; <code>resources="inline"</code> is self-contained/offline and <code>resources="cdn"</code> uses a CDN.</p>
+    </article>
+  </section>
+
+  <section id="models">
+    <h2>Models and handles</h2>
+    <div class="signature">Position(direction, entry_price, entry_time, exit_time, sl=None, tp=None,
+         exit_price=None, label=None, size=None)
+
+Trade(position, size, number, pnl=None, return_pct=None, is_open=False)
+Annotation(kind, label=None, renderers=[], layouts=[], data=None)
+Indicator(label, name, data, source, renderers, figure, panel)</div>
+    <table>
+      <thead><tr><th>Model</th><th>Useful attributes / properties</th></tr></thead>
+      <tbody>
+        <tr><td><code>Position</code></td><td><code>risk</code>, <code>reward</code>, <code>rr</code>, <code>risk_pct</code>, <code>reward_pct</code>, <code>risk_amount</code>, <code>reward_amount</code>, <code>pnl</code>, <code>pnl_amount</code>, <code>is_profitable</code>, <code>display_name</code>, <code>rr_text()</code>.</td></tr>
+        <tr><td><code>Trade</code></td><td>Wraps a <code>Position</code> with signed <code>size</code>, cash <code>pnl</code>, <code>return_pct</code>, trade <code>number</code>, <code>is_open</code>, <code>direction</code> and <code>is_profitable</code>.</td></tr>
+        <tr><td><code>Annotation</code></td><td><code>kind</code>, <code>label</code>, Bokeh <code>renderers</code>/<code>layouts</code>, and optional <code>data</code> payload.</td></tr>
+        <tr><td><code>Indicator</code></td><td>Computed <code>data</code>, Bokeh <code>source</code>/<code>renderers</code>, target <code>figure</code>, <code>label</code>, <code>name</code> and <code>panel</code>.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="indicators-api">
+    <h2>Indicator computation</h2>
+    <p>These functions are pure pandas/NumPy computation and can be used without creating a chart. Inputs are Series or 1-D array-like values; outputs are DataFrames aligned to the input index, with warm-up NaNs preserved.</p>
+    <table>
+      <thead><tr><th>Registry name</th><th>Function</th><th>Output columns</th><th>Default placement</th></tr></thead>
+      <tbody>
+        <tr><td><code>SMA</code></td><td><code>sma(source, period=20)</code></td><td><code>sma</code></td><td>overlay</td></tr>
+        <tr><td><code>EMA</code></td><td><code>ema(source, period=20)</code></td><td><code>ema</code></td><td>overlay</td></tr>
+        <tr><td><code>BB</code></td><td><code>bollinger(source, period=20, num_std=2.0)</code></td><td><code>bb_upper</code>, <code>bb_middle</code>, <code>bb_lower</code></td><td>overlay</td></tr>
+        <tr><td><code>VWAP</code></td><td><code>vwap(high, low, close, volume, anchor="D")</code></td><td><code>vwap</code></td><td>overlay</td></tr>
+        <tr><td><code>ATR</code></td><td><code>atr(high, low, close, period=14)</code></td><td><code>atr</code></td><td>panel</td></tr>
+        <tr><td><code>RSI</code></td><td><code>rsi(close, period=14)</code></td><td><code>rsi</code></td><td>panel</td></tr>
+        <tr><td><code>MACD</code></td><td><code>macd(close, fast=12, slow=26, signal=9)</code></td><td><code>macd</code>, <code>macd_signal</code>, <code>macd_histogram</code></td><td>panel</td></tr>
+      </tbody>
+    </table>
+    <p><code>anchor</code> is a pandas offset alias such as <code>"D"</code>, <code>"W"</code> or <code>"M"</code>; <code>None</code> accumulates VWAP over the whole series. <code>bollinger</code> is also registered under <code>"BOLLINGER"</code> and <code>"BOLL"</code>.</p>
+    <div class="signature">register(name, func=None, *, placement="overlay", hints=None)
+get_indicator(name) -> IndicatorSpec
+available_indicators() -> list[str]
+as_series(value, *, name="source", index=None) -> pandas.Series</div>
+    <p><code>register</code> works as a decorator or direct call. A custom compute function receives named OHLCV inputs and scalar parameters and returns a DataFrame, Series or 1-D array. <code>RenderHints</code> declares <code>lines</code>, <code>histogram</code>, <code>band</code>, <code>band_alpha</code>, <code>reference_lines</code>, <code>y_label</code>, <code>y_range</code> and <code>primary</code> for rendering.</p>
+  </section>
+
+  <section id="integration-api">
+    <h2>Backtesting integration</h2>
+    <div class="signature">trades_to_positions(trades, *, index=None) -> list[Trade]</div>
+    <p>Converts a trades DataFrame without plotting. Required compatible columns are <code>Size</code> and <code>EntryPrice</code>, plus <code>EntryBar</code> or <code>EntryTime</code>. Optional columns include <code>ExitBar</code>, <code>ExitPrice</code>, <code>SL</code>, <code>TP</code>, <code>PnL</code>, <code>ReturnPct</code>, <code>EntryTime</code> and <code>ExitTime</code>. Pass the chart's <code>DatetimeIndex</code> when bar numbers need to be mapped to timestamps. The optional dependency is installed with <code>.[backtesting]</code>.</p>
+  </section>
+
+  <section id="helpers-api">
+    <h2>Detection, themes and validation</h2>
+    <div class="signature">find_fvgs(data, *, min_gap_pct=0.0) -> list[dict]
+get_theme(theme) -> Theme
+with_colors(theme, *, bull_color=None, bear_color=None) -> Theme
+validate_ohlcv(data, *, require_volume=False) -> pandas.DataFrame
+ensure_datetime_index(df) -> pandas.DataFrame
+infer_bar_width_ms(index) -&gt; float</div>
+    <p><code>find_fvgs</code> mechanically detects three-candle imbalances and returns mappings suitable for <code>chart.add_fvgs</code>. <code>DARK</code>, <code>LIGHT</code>, <code>LINE_PALETTE</code>, <code>FIB_LEVELS</code> and <code>FIB_COLOR</code> are public constants. <code>TradingPlotError</code> is the package base exception; <code>DataValidationError</code> reports invalid user data or coordinates.</p>
+  </section>
+
+  <section>
+    <h2>Source modules</h2>
+    <p class="muted"><a href="../tradingplot/chart.py">chart.py</a> · <a href="../tradingplot/indicators.py">indicators.py</a> · <a href="../tradingplot/positions.py">positions.py</a> · <a href="../tradingplot/trades.py">trades.py</a> · <a href="../tradingplot/annotations.py">annotations.py</a> · <a href="../tradingplot/integration/backtesting.py">integration/backtesting.py</a> · <a href="../tradingplot/themes.py">themes.py</a></p>
+  </section>
+</main>
+<footer><a href="index.html">Overview</a> · <a href="installation.html">Installation</a> · <a href="../README.md">README</a></footer>
+</body>
+</html>
