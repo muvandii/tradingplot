@@ -8,9 +8,9 @@ developers who want to inspect OHLCV market data, indicators, signals and
 trades without leaving Python.  Charts work in standalone scripts (open in a
 browser) and in Jupyter notebooks (inline rendering).
 
-> **Status:** Milestone 2 of 6 — indicators.  Positions, backtesting
-> integration and advanced annotations arrive in the following milestones;
-> see the [roadmap](#roadmap).
+> **Status:** Milestone 3 of 6 — position tools.  Backtesting integration
+> and advanced annotations arrive in the following milestones; see the
+> [roadmap](#roadmap).
 
 ## Installation
 
@@ -116,6 +116,43 @@ from tradingplot import indicators
 rsi = indicators.rsi(data["Close"], period=14)   # DataFrame aligned to data.index
 ```
 
+## Position tools
+
+TradingView-style **Long Position** / **Short Position** tools:
+
+```python
+chart.add_long_position(
+    entry=2450,
+    sl=2440,
+    tp=2470,
+    entry_time=entry_time,   # or an integer bar index into the chart data
+    exit_time=exit_time,
+)
+chart.add_short_position(entry=101.5, sl=104, tp=97,
+                         entry_time="2025-03-10", exit_time="2025-03-24")
+```
+
+Each position draws:
+
+- a translucent **risk zone** (red, entry → SL) and **reward zone** (green,
+  entry → TP), spanning from the entry candle to the exit candle,
+- horizontal **entry / SL / TP lines** (and a dotted exit line when
+  `exit_price` is given),
+- **price labels** plus a direction box with the risk-to-reward ratio
+  (`LONG · 1:2.00`) and the entry → exit timestamps,
+- a hover readout over the zones with entry/SL/TP, R:R, per-unit PnL and
+  times.
+
+Rules: for longs `sl < entry < tp`; for shorts `tp < entry < sl`; either may
+be `None` (entry-only positions simply omit the missing zone/line).  Levels
+can also be given as integer **bar indices** into the chart data.  Multiple
+overlapping positions are supported.  Rendering options: `zone_alpha`,
+`line_width`, `price_format` (e.g. `"{:.0f}"`), `show_labels`, `label`.
+
+Lower-level usage passes a `tradingplot.Position` instance to
+`chart.add_position(...)`; the model exposes `risk`, `reward`, `rr`, `pnl`
+and `is_profitable` properties, ready for reuse in analysis code.
+
 ### Interactions
 
 Pan, box zoom, wheel zoom (active by default), crosshair, reset and save are
@@ -133,6 +170,7 @@ tradingplot/
 │   ├── volume.py       # volume subplot glyphs + hover
 │   ├── indicators.py   # indicator computation + registry (pure pandas/NumPy)
 │   ├── panels.py       # indicator rendering (overlays + panels)
+│   ├── positions.py    # Position model + long/short position tool rendering
 │   ├── themes.py       # Theme dataclass, palettes, figure/legend styling
 │   ├── errors.py       # exception hierarchy
 │   └── utils/
@@ -162,7 +200,7 @@ pytest
       zoom/pan, dark & light themes
 - [x] **Milestone 2 — Technical indicators**: overlays, sub-panels, custom
       indicators (SMA, EMA, Bollinger Bands, VWAP, ATR, RSI, MACD)
-- [ ] **Milestone 3 — Position visualization**: long/short position tools
+- [x] **Milestone 3 — Position visualization**: long/short position tools
       with risk/reward zones and labels
 - [ ] **Milestone 4 — Backtesting integration**: `backtesting.py` trades
       (`stats["_trades"]`), entry/exit markers, missing SL/TP and open trades

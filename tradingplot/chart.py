@@ -34,6 +34,13 @@ from .indicators import (
     as_series,
     get_indicator,
 )
+from .positions import (
+    DEFAULT_LINE_WIDTH,
+    DEFAULT_PRICE_FORMAT,
+    DEFAULT_ZONE_ALPHA,
+    Position,
+    render_position,
+)
 from .panels import (
     add_legend_item,
     attach_panel_hover,
@@ -194,6 +201,7 @@ class Chart:
         self._hovers: dict[figure, object] = {}
         self._color_index = 0
         self._indicator_records: list[Indicator] = []
+        self._position_records: list[Position] = []
 
         self._price = figure(
             width=width,
@@ -780,6 +788,182 @@ class Chart:
         return name.upper()
 
     # ------------------------------------------------------------------
+    # public: positions
+    # ------------------------------------------------------------------
+    def _resolve_position_time(self, value, name: str) -> pd.Timestamp:
+        """Resolve a position time to the chart's naive-UTC time axis.
+
+        Integers (non-bool) are treated as **bar indices** into the chart
+        data -- this is what backtesting.py bar numbers map to.  Anything
+        datetime-like (``pd.Timestamp``, ``datetime``, ``np.datetime64`` or
+        a parsable string) is parsed directly; timezone-aware values are
+        converted to naive UTC to match the chart axis.
+        """
+        if value is None:
+            raise DataValidationError(f"{name} is required (got None)")
+        if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+            index = int(value)
+            if not 0 <= index < len(self._data):
+                raise DataValidationError(
+                    f"{name}={index} is not a valid bar index; the chart data has "
+                    f"{len(self._data)} bars (0-{len(self._data) - 1})"
+                )
+            return pd.Timestamp(self._data.index[index])
+        try:
+            timestamp = pd.Timestamp(value)
+        except (TypeError, ValueError) as exc:
+            raise DataValidationError(
+                f"{name} could not be parsed as a datetime (got {value!r}); pass a "
+                "datetime/pandas.Timestamp, an 'YYYY-MM-DD [HH:MM]' string, or an "
+                "integer bar index into the chart data"
+            ) from exc
+        if pd.isna(timestamp):
+            raise DataValidationError(f"{name} is missing (got {value!r})")
+        if timestamp.tz is not None:
+            timestamp = timestamp.tz_convert("UTC").tz_localize(None)
+        return timestamp
+
+    def add_position(
+        self,
+        position: Position,
+        *,
+        zone_alpha: float = DEFAULT_ZONE_ALPHA,
+        line_width: float = DEFAULT_LINE_WIDTH,
+        price_format: str = DEFAULT_PRICE_FORMAT,
+        show_labels: bool = True,
+    ) -> Position:
+        """Plot a pre-built :class:`tradingplot.Position` on the price chart.
+
+        The risk zone (entry -> SL), reward zone (entry -> TP), entry / SL /
+        TP lines and price labels span from the entry candle to the exit
+        candle.  Multiple overlapping positions are supported.  Hovering a
+        zone shows the position's full details.
+
+        Parameters
+        ----------
+        position:
+            A :class:`tradingplot.Position` instance.
+        zone_alpha:
+            Fill opacity of the risk/reward zones, in ``(0, 1]``.
+        line_width:
+            Width of the entry / SL / TP lines in pixels.
+        price_format:
+            ``str.format`` template for price labels, e.g. ``"{:,.2f}"`` or
+            ``"{:.0f}"``.
+        show_labels:
+            Draw the price labels and the direction box.
+
+        Returns
+        -------
+        Position
+            The plotted position (same instance).
+        """
+        if not isinstance(position, Position):
+            raise TypeError(
+                f"position must be a tradingplot.Position, got {type(position).__name__}; "
+                "build one directly or use add_long_position / add_short_position"
+            )
+        render_position(
+            self._price,
+            position,
+            theme=self._theme,
+            zone_alpha=zone_alpha,
+            line_width=line_width,
+            price_format=price_format,
+            show_labels=show_labels,
+        )
+        self._position_records.append(position)
+        return position
+
+    def add_long_position(
+        self,
+        entry: float,
+        sl: "float | None",
+        tp: "float | None",
+        entry_time,
+        exit_time,
+        exit_price: "float | None" = None,
+        *,
+        label: "str | None" = None,
+        **options,
+    ) -> Position:
+        """Plot a long position tool.
+
+        Parameters
+        ----------
+        entry:
+            Entry price.  The reward zone spans entry -> ``tp`` and the risk
+            zone entry -> ``sl``.
+        sl, tp:
+            Stop-loss / take-profit prices.  Either may be ``None``; when
+            given they must satisfy ``sl < entry < tp``.
+        entry_time, exit_time:
+            Timestamps (or integer bar indices into the chart data) defining
+            the position's horizontal span.
+        exit_price:
+            Optional actual exit price; draws a dotted exit level and enables
+            the PnL readout.
+        label:
+            Optional text replacing ``LONG`` in the position box.
+        **options:
+            Rendering options forwarded to :meth:`add_position`
+            (``zone_alpha``, ``line_width``, ``price_format``, ``show_labels``).
+
+        Examples
+        --------
+        >>> chart.add_long_position(
+        ...     entry=2450, sl=2440, tp=2470,
+        ...     entry_time=entry_time, exit_time=exit_time,
+        ... )
+        """
+        position = Position(
+            direction="long",
+            entry_price=entry,
+            sl=sl,
+            tp=tp,
+            entry_time=self._resolve_position_time(entry_time, "entry_time"),
+            exit_time=self._resolve_position_time(exit_time, "exit_time"),
+            exit_price=exit_price,
+            label=label,
+        )
+        return self.add_position(position, **options)
+
+    def add_short_position(
+        self,
+        entry: float,
+        sl: "float | None",
+        tp: "float | None",
+        entry_time,
+        exit_time,
+        exit_price: "float | None" = None,
+        *,
+        label: "str | None" = None,
+        **options,
+    ) -> Position:
+        """Plot a short position tool.
+
+        Same as :meth:`add_long_position` but for a short position: the
+        reward zone spans entry -> ``tp`` **below** the entry and the risk
+        zone entry -> ``sl`` above it (``tp < entry < sl``).
+        """
+        position = Position(
+            direction="short",
+            entry_price=entry,
+            sl=sl,
+            tp=tp,
+            entry_time=self._resolve_position_time(entry_time, "entry_time"),
+            exit_time=self._resolve_position_time(exit_time, "exit_time"),
+            exit_price=exit_price,
+            label=label,
+        )
+        return self.add_position(position, **options)
+
+    @property
+    def positions(self) -> "tuple[Position, ...]":
+        """Positions plotted on this chart so far."""
+        return tuple(self._position_records)
+
+    # ------------------------------------------------------------------
     # public surface
     # ------------------------------------------------------------------
     @property
@@ -863,7 +1047,8 @@ class Chart:
         return (
             f"Chart(rows={len(self._data)}, theme={self._theme.name!r}, "
             f"volume={self._volume_figure is not None}, "
-            f"indicators={len(self._indicator_records)})"
+            f"indicators={len(self._indicator_records)}, "
+            f"positions={len(self._position_records)})"
         )
 
 
