@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Environments & tooling
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated example output (charts saved by the examples)
+examples/_output/
