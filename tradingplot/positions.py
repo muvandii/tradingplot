@@ -362,6 +362,7 @@ def render_position(
     line_width: float = DEFAULT_LINE_WIDTH,
     price_format: str = DEFAULT_PRICE_FORMAT,
     show_labels: bool = True,
+    show_hover: bool = True,
 ) -> PositionRender:
     """Draw *position* onto the price *fig* and return a :class:`PositionRender`.
 
@@ -400,21 +401,22 @@ def render_position(
             fill_alpha=zone_alpha,
             line_color=None,
         )
-        render.hover = HoverTool(
-            renderers=[render.zones],
-            tooltips=[
-                ("Position", "@direction"),
-                ("Entry", "@entry_text"),
-                ("Stop", "@sl_text"),
-                ("Target", "@tp_text"),
-                ("R:R", "@rr_text"),
-                ("PnL (per unit)", "@pnl_text"),
-                ("Entry time", "@entry_time_text"),
-                ("Exit time", "@exit_time_text"),
-                ("Exit price", "@exit_text"),
-            ],
-        )
-        fig.add_tools(render.hover)
+        if show_hover:
+            render.hover = HoverTool(
+                renderers=[render.zones],
+                tooltips=[
+                    ("Position", "@direction"),
+                    ("Entry", "@entry_text"),
+                    ("Stop", "@sl_text"),
+                    ("Target", "@tp_text"),
+                    ("R:R", "@rr_text"),
+                    ("PnL (per unit)", "@pnl_text"),
+                    ("Entry time", "@entry_time_text"),
+                    ("Exit time", "@exit_time_text"),
+                    ("Exit price", "@exit_text"),
+                ],
+            )
+            fig.add_tools(render.hover)
 
     # ------------------------------------------------------------------
     # horizontal level lines spanning entry candle -> exit candle

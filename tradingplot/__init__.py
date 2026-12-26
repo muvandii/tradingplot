@@ -18,7 +18,9 @@ Works in standalone Python scripts (opens a browser) and Jupyter notebooks
 
 from .chart import Chart, Indicator
 from .errors import DataValidationError, TradingPlotError
+from .integration.backtesting import trades_to_positions
 from .positions import Position
+from .trades import Trade
 from .indicators import (
     IndicatorSpec,
     RenderHints,
@@ -38,12 +40,14 @@ from .themes import DARK, LIGHT, LINE_PALETTE, Theme, get_theme
 from .utils.datetime import ensure_datetime_index, infer_bar_width_ms
 from .utils.validation import validate_ohlcv
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "Chart",
     "Indicator",
     "Position",
+    "Trade",
+    "trades_to_positions",
     "Theme",
     "DARK",
     "LIGHT",

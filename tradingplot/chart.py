@@ -41,6 +41,8 @@ from .positions import (
     Position,
     render_position,
 )
+from .trades import Trade, build_marker_frame, render_trade_markers
+from .integration.backtesting import trades_to_positions
 from .panels import (
     add_legend_item,
     attach_panel_hover,
@@ -202,6 +204,7 @@ class Chart:
         self._color_index = 0
         self._indicator_records: list[Indicator] = []
         self._position_records: list[Position] = []
+        self._trade_records: list[Trade] = []
 
         self._price = figure(
             width=width,
@@ -831,6 +834,7 @@ class Chart:
         line_width: float = DEFAULT_LINE_WIDTH,
         price_format: str = DEFAULT_PRICE_FORMAT,
         show_labels: bool = True,
+        show_hover: bool = True,
     ) -> Position:
         """Plot a pre-built :class:`tradingplot.Position` on the price chart.
 
@@ -852,6 +856,8 @@ class Chart:
             ``"{:.0f}"``.
         show_labels:
             Draw the price labels and the direction box.
+        show_hover:
+            Attach the per-position zone hover tool.
 
         Returns
         -------
@@ -871,6 +877,7 @@ class Chart:
             line_width=line_width,
             price_format=price_format,
             show_labels=show_labels,
+            show_hover=show_hover,
         )
         self._position_records.append(position)
         return position
@@ -963,6 +970,112 @@ class Chart:
         """Positions plotted on this chart so far."""
         return tuple(self._position_records)
 
+    @property
+    def trades(self) -> "tuple[Trade, ...]":
+        """Trades added via :meth:`add_trades` so far."""
+        return tuple(self._trade_records)
+
+    def add_trades(
+        self,
+        trades,
+        *,
+        show_zones: bool = True,
+        show_markers: bool = True,
+        show_labels: bool = False,
+        zone_alpha: float = DEFAULT_ZONE_ALPHA,
+        line_width: float = DEFAULT_LINE_WIDTH,
+        marker_size: int = 9,
+        price_format: str = DEFAULT_PRICE_FORMAT,
+    ) -> "list[Trade]":
+        """Plot trades from a ``backtesting.py`` ``stats["_trades"]`` frame.
+
+        Each trade is converted with
+        :func:`tradingplot.integration.backtesting.trades_to_positions`
+        (direction from the ``Size`` sign, bar indices mapped onto this
+        chart's time axis, missing SL/TP tolerated, open trades projected to
+        the last bar) and rendered as position zones, plus a single shared
+        set of **entry/exit markers**: entry arrows colored by direction and
+        exit dots colored by outcome (profitable = bull color, losing = bear
+        color).  Hovering a marker shows the trade's details -- PnL, return,
+        size, times and status.  One marker hover tool serves all trades, so
+        large backtests stay light.
+
+        Parameters
+        ----------
+        trades:
+            A ``stats["_trades"]``-style :class:`pandas.DataFrame` (see
+            :func:`~tradingplot.integration.backtesting.trades_to_positions`
+            for the supported columns).  An empty frame is a no-op.
+        show_zones:
+            Render each trade as a position (risk/reward zones and level
+            lines).  Trades without SL/TP simply get no zones.
+        show_markers:
+            Render the entry/exit markers.
+        show_labels:
+            Render per-trade price labels and direction boxes.  Disabled by
+            default because many trades would overlap.
+        zone_alpha, line_width, marker_size, price_format:
+            Rendering options (see :meth:`add_position`).
+
+        Returns
+        -------
+        list[Trade]
+            The converted :class:`~tradingplot.trades.Trade` handles, in
+            order.
+        """
+        converted = trades_to_positions(trades, index=self._data.index)
+        if not converted:
+            return []
+
+        for trade in converted:
+            if show_zones:
+                self.add_position(
+                    trade.position,
+                    zone_alpha=zone_alpha,
+                    line_width=line_width,
+                    price_format=price_format,
+                    show_labels=show_labels,
+                    show_hover=False,  # one marker hover serves all trades
+                )
+
+        if show_markers:
+            frame = build_marker_frame(converted, price_format=price_format)
+            render_trade_markers(
+                self._price,
+                frame,
+                theme=self._theme,
+                marker_size=marker_size,
+            )
+
+        self._trade_records.extend(converted)
+        return converted
+
+    def add_positions(self, trades, **options) -> "list[Trade]":
+        """Flexible alias matching the spec's ``chart.add_positions(...)``.
+
+        Accepts either a ``stats["_trades"]``-style DataFrame (delegates to
+        :meth:`add_trades`) or an iterable of
+        :class:`~tradingplot.Position` instances (plots each with
+        :meth:`add_position`; ``options`` are forwarded).
+        """
+        if isinstance(trades, pd.DataFrame):
+            return self.add_trades(trades, **options)
+        if isinstance(trades, (list, tuple)):
+            if all(isinstance(item, Position) for item in trades):
+                for position in trades:
+                    self.add_position(position, **options)
+                return []
+            if all(isinstance(item, Trade) for item in trades):
+                for trade in trades:
+                    self.add_position(trade.position, **options)
+                self._trade_records.extend(trades)
+                return []
+        raise TypeError(
+            "add_positions accepts a backtesting.py stats['_trades'] DataFrame or an "
+            "iterable of tradingplot.Position / tradingplot.Trade objects, got "
+            f"{type(trades).__name__}"
+        )
+
     # ------------------------------------------------------------------
     # public surface
     # ------------------------------------------------------------------
@@ -1048,7 +1161,8 @@ class Chart:
             f"Chart(rows={len(self._data)}, theme={self._theme.name!r}, "
             f"volume={self._volume_figure is not None}, "
             f"indicators={len(self._indicator_records)}, "
-            f"positions={len(self._position_records)})"
+            f"positions={len(self._position_records)}, "
+            f"trades={len(self._trade_records)})"
         )
 
 

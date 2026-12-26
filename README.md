@@ -8,8 +8,8 @@ developers who want to inspect OHLCV market data, indicators, signals and
 trades without leaving Python.  Charts work in standalone scripts (open in a
 browser) and in Jupyter notebooks (inline rendering).
 
-> **Status:** Milestone 3 of 6 — position tools.  Backtesting integration
-> and advanced annotations arrive in the following milestones; see the
+> **Status:** Milestone 4 of 6 — backtesting integration.  Advanced
+> annotations, tests and docs arrive in the following milestones; see the
 > [roadmap](#roadmap).
 
 ## Installation
@@ -153,6 +153,50 @@ Lower-level usage passes a `tradingplot.Position` instance to
 `chart.add_position(...)`; the model exposes `risk`, `reward`, `rr`, `pnl`
 and `is_profitable` properties, ready for reuse in analysis code.
 
+## Backtesting integration
+
+Native support for [`backtesting.py`](https://github.com/kernc/backtesting.py)
+— pass `stats["_trades"]` straight to the chart:
+
+```python
+from backtesting import Backtest
+
+stats = Backtest(data, MyStrategy, cash=10_000).run()
+
+chart = tp.Chart(data, theme="dark", volume=True)
+chart.add_trades(stats["_trades"])   # or: chart.add_positions(stats["_trades"])
+chart.show()
+```
+
+Each trade renders as a position (risk/reward zones when SL/TP are known)
+plus a shared set of **entry/exit markers**: entry arrows colored by
+direction (▲ long, ▼ short) and exit dots colored by outcome (win = green,
+loss = red).  Hovering a marker shows the trade's PnL, return, size, times
+and status — one hover tool serves all trades, so large backtests stay
+light.
+
+Conversion rules (`tradingplot.trades_to_positions`):
+
+- **Direction** from the `Size` sign (positive = long, negative = short).
+- **Times**: `EntryTime`/`ExitTime` columns are used when present;
+  otherwise `EntryBar`/`ExitBar` integers are mapped onto the chart data's
+  time axis.
+- **Missing SL/TP** are tolerated — trades render without the missing
+  zones; no assumption is made that SL/TP exist.
+- **Open trades** (no `ExitBar`): no exit marker, `exit_price` is `None`,
+  and the position spans to the last bar of the chart.
+- **Same-bar exits** (`EntryBar == ExitBar`) are extended half a bar so
+  zones and markers stay visible.
+- **Actual `ExitPrice`** is used for exit markers and per-unit PnL — never
+  the target prices.  Profitable vs losing trades are distinguished by
+  marker color (and by `Trade.is_profitable` in code).
+- Extra columns (`Commission`, `Duration`, `Tag`, indicator columns, ...)
+  are ignored; an empty trades frame is a no-op.
+
+Install the optional dependency with `pip install "tradingplot[backtesting]"`.
+For other trade sources, convert your records to a compatible DataFrame —
+only `Size`, `EntryPrice` and (`EntryBar` or `EntryTime`) are required.
+
 ### Interactions
 
 Pan, box zoom, wheel zoom (active by default), crosshair, reset and save are
@@ -171,6 +215,9 @@ tradingplot/
 │   ├── indicators.py   # indicator computation + registry (pure pandas/NumPy)
 │   ├── panels.py       # indicator rendering (overlays + panels)
 │   ├── positions.py    # Position model + long/short position tool rendering
+│   ├── trades.py       # Trade model + entry/exit marker rendering
+│   ├── integration/
+│   │   └── backtesting.py  # stats['_trades'] -> Trade conversion
 │   ├── themes.py       # Theme dataclass, palettes, figure/legend styling
 │   ├── errors.py       # exception hierarchy
 │   └── utils/
@@ -202,7 +249,7 @@ pytest
       indicators (SMA, EMA, Bollinger Bands, VWAP, ATR, RSI, MACD)
 - [x] **Milestone 3 — Position visualization**: long/short position tools
       with risk/reward zones and labels
-- [ ] **Milestone 4 — Backtesting integration**: `backtesting.py` trades
+- [x] **Milestone 4 — Backtesting integration**: `backtesting.py` trades
       (`stats["_trades"]`), entry/exit markers, missing SL/TP and open trades
 - [ ] **Milestone 5 — Advanced annotations**: signals, S/R levels,
       trendlines, rectangles, Fibonacci, FVG, BOS/CHoCH, text
