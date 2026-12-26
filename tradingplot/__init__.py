@@ -16,6 +16,7 @@ Works in standalone Python scripts (opens a browser) and Jupyter notebooks
 :func:`register` -- no package modifications required.
 """
 
+from .annotations import FIB_COLOR, FIB_LEVELS, Annotation, find_fvgs
 from .chart import Chart, Indicator
 from .errors import DataValidationError, TradingPlotError
 from .integration.backtesting import trades_to_positions
@@ -40,13 +41,17 @@ from .themes import DARK, LIGHT, LINE_PALETTE, Theme, get_theme
 from .utils.datetime import ensure_datetime_index, infer_bar_width_ms
 from .utils.validation import validate_ohlcv
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "Chart",
     "Indicator",
     "Position",
     "Trade",
+    "Annotation",
+    "find_fvgs",
+    "FIB_LEVELS",
+    "FIB_COLOR",
     "trades_to_positions",
     "Theme",
     "DARK",

@@ -16,9 +16,9 @@ from bokeh.plotting import figure
 
 from .errors import DataValidationError
 from .themes import Theme
+from .utils.validation import LINE_STYLES, validate_line_style
 
 PRICE_FORMAT = "0,0.00[0000]"
-LINE_STYLES = ("solid", "dashed", "dotted", "dotdash", "dashdot")
 HISTOGRAM_ALPHA = 0.6
 PANEL_TOOLS = "pan,wheel_zoom,box_zoom,crosshair,reset"
 
@@ -29,12 +29,6 @@ def merge_columns(source: ColumnDataSource, frame: pd.DataFrame, mapping: dict) 
     for original, mapped in mapping.items():
         data[mapped] = frame[original].to_numpy(dtype="float64")
     source.data = data
-
-
-def validate_line_style(style: str) -> str:
-    if style not in LINE_STYLES:
-        raise ValueError(f"style must be one of {LINE_STYLES}, got {style!r}")
-    return style
 
 
 def render_indicator(

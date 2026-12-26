@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tradingplot"
-version = "0.4.0"
+version = "0.5.0"
 description = "TradingView-inspired interactive candlestick charts for Python, built on Bokeh."
 readme = "README.md"
 requires-python = ">=3.10"

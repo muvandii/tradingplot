@@ -8,9 +8,8 @@ developers who want to inspect OHLCV market data, indicators, signals and
 trades without leaving Python.  Charts work in standalone scripts (open in a
 browser) and in Jupyter notebooks (inline rendering).
 
-> **Status:** Milestone 4 of 6 — backtesting integration.  Advanced
-> annotations, tests and docs arrive in the following milestones; see the
-> [roadmap](#roadmap).
+> **Status:** Milestone 5 of 6 — annotations.  Final docs & polish milestone
+> next; see the [roadmap](#roadmap).
 
 ## Installation
 
@@ -197,6 +196,54 @@ Install the optional dependency with `pip install "tradingplot[backtesting]"`.
 For other trade sources, convert your records to a compatible DataFrame —
 only `Size`, `EntryPrice` and (`EntryBar` or `EntryTime`) are required.
 
+## Annotations
+
+Every annotation is drawn explicitly from your coordinates and is
+independently configurable (`color`, `style`, `width`, `alpha`, `label`,
+hover, legend).  Times accept datetimes or integer bar indices.
+
+```python
+# Buy/sell signals: boolean masks, price Series, times/bar indices,
+# or (time, price) pairs -- all accepted.
+buy = (data["Close"] > ema) & (data["Close"].shift(1) <= ema.shift(1))
+chart.add_signals(buy, sell, size=9)            # up-triangles below / above candles
+
+# Single markers (entry/exit events, custom shapes)
+chart.add_marker(data.index[30], 2450.0, marker="diamond", label="News")
+
+# Support / resistance: infinite horizontal levels with labels
+chart.add_hline(2470.0, label="Resistance")
+chart.add_hline(2420.0, label="Support", style="dotted", label_position="left")
+
+# Trendlines with ray projection ("none" / "right" / "both")
+chart.add_trendline((data.index[10], 2430.0), (data.index[90], 2460.0), extend="right")
+
+# Rectangles / zones
+chart.add_rectangle(data.index[20], data.index[40], top=2465, bottom=2440, label="Range")
+
+# Fibonacci retracement (0 at the swing end, 1 at the start)
+fib = chart.add_fibonacci((t_low, 2420.0), (t_high, 2480.0))
+fib.data["levels"]["0.618"]                     # resolved prices
+
+# Fair Value Gaps -- explicit zones or detected ones
+chart.add_fvg(data.index[30], data.index[-1], top=2452, bottom=2448, direction="bullish")
+gaps = tp.find_fvgs(data, min_gap_pct=0.2)      # 3-candle imbalance detector
+chart.add_fvgs(gaps)
+
+# Market structure
+chart.add_bos((t_swing, 2440.0), (t_break, 2465.0), direction="bullish")
+chart.add_choch((t_swing, 2465.0), (t_break, 2442.0), direction="bearish")
+
+# Text
+chart.add_text(data.index[50], 2470.0, "Golden pocket", background=True)
+```
+
+All methods return an `tradingplot.Annotation` handle (`kind`, `label`,
+`renderers`, `layouts`, optional `data` payload); `chart.annotations`
+collects them.  Hover readouts are attached where meaningful (signals,
+trendlines, rectangles, FVGs, BOS/CHoCH, markers), and legend entries are
+opt-in via `legend=True`.
+
 ### Interactions
 
 Pan, box zoom, wheel zoom (active by default), crosshair, reset and save are
@@ -216,6 +263,7 @@ tradingplot/
 │   ├── panels.py       # indicator rendering (overlays + panels)
 │   ├── positions.py    # Position model + long/short position tool rendering
 │   ├── trades.py       # Trade model + entry/exit marker rendering
+│   ├── annotations.py  # signals, levels, trendlines, fib, FVG, BOS/CHoCH, text
 │   ├── integration/
 │   │   └── backtesting.py  # stats['_trades'] -> Trade conversion
 │   ├── themes.py       # Theme dataclass, palettes, figure/legend styling
@@ -251,7 +299,7 @@ pytest
       with risk/reward zones and labels
 - [x] **Milestone 4 — Backtesting integration**: `backtesting.py` trades
       (`stats["_trades"]`), entry/exit markers, missing SL/TP and open trades
-- [ ] **Milestone 5 — Advanced annotations**: signals, S/R levels,
+- [x] **Milestone 5 — Advanced annotations**: signals, S/R levels,
       trendlines, rectangles, Fibonacci, FVG, BOS/CHoCH, text
 - [ ] **Milestone 6 — Testing & documentation**: docs site, examples,
       example backtesting project

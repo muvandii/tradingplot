@@ -19,6 +19,48 @@ from .datetime import ensure_datetime_index
 OHLCV_REQUIRED = ("open", "high", "low", "close")
 OHLCV_OPTIONAL = ("volume",)
 
+LINE_STYLES = ("solid", "dashed", "dotted", "dotdash", "dashdot")
+
+# Bokeh text-anchor positions (vertical_horizontal).
+ANCHORS = (
+    "top_left",
+    "top_center",
+    "top_right",
+    "center_left",
+    "center_center",
+    "center_right",
+    "bottom_left",
+    "bottom_center",
+    "bottom_right",
+)
+
+
+def validate_positive_number(value, *, name: str) -> float:
+    """Validate that *value* is a finite, strictly positive number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ValueError(f"{name} must be a positive number, got {value!r}")
+    value = float(value)
+    if not np.isfinite(value) or value <= 0:
+        raise ValueError(f"{name} must be a positive number, got {value!r}")
+    return value
+
+
+def validate_alpha(value, *, name: str = "alpha") -> float:
+    """Validate that *value* is an opacity in ``(0, 1]``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise ValueError(f"{name} must be in (0, 1], got {value!r}")
+    value = float(value)
+    if not 0 < value <= 1:
+        raise ValueError(f"{name} must be in (0, 1], got {value!r}")
+    return value
+
+
+def validate_line_style(style) -> str:
+    """Validate a dash style name against :data:`LINE_STYLES`."""
+    if style not in LINE_STYLES:
+        raise ValueError(f"style must be one of {LINE_STYLES}, got {style!r}")
+    return style
+
 
 def _lowered_columns(df: pd.DataFrame) -> dict[str, str]:
     """Map lowercased column names to their original names, rejecting ambiguity."""

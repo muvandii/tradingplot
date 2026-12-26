@@ -26,6 +26,21 @@ from bokeh.models import ColumnDataSource, Legend
 from bokeh.plotting import figure
 from bokeh.resources import CDN, INLINE
 
+from .annotations import (
+    FIB_COLOR,
+    FIB_LEVELS,
+    Annotation,
+    find_fvgs,
+    render_level_label,
+    render_level_span,
+    render_fibonacci,
+    render_point_markers,
+    render_rectangle,
+    render_structure_break,
+    render_text,
+    render_trendline,
+    extend_trendline,
+)
 from .candles import attach_candle_hover, render_candles
 from .errors import DataValidationError
 from .indicators import (
@@ -56,7 +71,7 @@ from .panels import (
 )
 from .themes import LINE_PALETTE, Theme, get_theme, style_figure, style_legend, with_colors
 from .utils.datetime import infer_bar_width_ms
-from .utils.validation import validate_ohlcv
+from .utils.validation import validate_alpha, validate_ohlcv, validate_positive_number
 from .volume import attach_volume_hover, render_volume, style_volume_axis
 
 DEFAULT_TOOLS = "pan,wheel_zoom,box_zoom,crosshair,reset,save"
@@ -205,6 +220,7 @@ class Chart:
         self._indicator_records: list[Indicator] = []
         self._position_records: list[Position] = []
         self._trade_records: list[Trade] = []
+        self._annotation_records: list[Annotation] = []
 
         self._price = figure(
             width=width,
@@ -1077,6 +1093,888 @@ class Chart:
         )
 
     # ------------------------------------------------------------------
+    # public: annotations
+    # ------------------------------------------------------------------
+    def _lookup_bar(self, timestamp: pd.Timestamp) -> int:
+        """Position of *timestamp* in the chart data; error with a hint."""
+        try:
+            return int(self._data.index.get_loc(timestamp))
+        except KeyError as exc:
+            raise DataValidationError(
+                f"time {timestamp} is not a bar in the chart data; pass a bar index "
+                "or a (time, price) pair instead"
+            ) from exc
+
+    def _placement_price(self, bar: int, placement: str, offset: float) -> float:
+        """Signal price for a bar under a placement mode."""
+        row = self._data.iloc[bar]
+        bar_range = float(row["high"] - row["low"])
+        if placement == "close":
+            return float(row["close"])
+        if placement == "below":
+            return float(row["low"]) - offset * bar_range
+        return float(row["high"]) + offset * bar_range  # "above"
+
+    def _mask_points(self, mask: np.ndarray, side: str, placement: str, offset: float):
+        """(time, price) points for a boolean signal mask."""
+        rows = np.flatnonzero(mask)
+        high = self._data["high"].to_numpy()[rows]
+        low = self._data["low"].to_numpy()[rows]
+        close = self._data["close"].to_numpy()[rows]
+        bar_range = high - low
+        if placement == "close":
+            prices = close
+        elif placement == "below":
+            prices = low - offset * bar_range
+        else:
+            prices = high + offset * bar_range
+        times = self._data.index[rows]
+        return [(pd.Timestamp(time), float(price)) for time, price in zip(times, prices)]
+
+    def _signal_points(self, value, side: str, placement: str, offset: float):
+        """Normalize a signal input into ``(time, price)`` points.
+
+        Accepted forms:
+
+        1. boolean mask (Series / array of ``len(data)``) -> one signal per
+           ``True`` bar, priced by *placement*;
+        2. :class:`pandas.Series` of prices (indexed like the chart data or
+           by resolvable times);
+        3. list of datetimes / integer bar indices -> priced by *placement*;
+        4. list of ``(time, price)`` pairs.
+        """
+        n = len(self._data)
+        name = f"{side} signals"
+        if value is None:
+            return []
+
+        if isinstance(value, pd.Series) and pd.api.types.is_bool_dtype(value.dtype):
+            if len(value) != n:
+                raise DataValidationError(
+                    f"{name}: boolean mask has {len(value)} rows but the chart data "
+                    f"has {n}; masks must align with the chart data"
+                )
+            return self._mask_points(value.to_numpy(dtype=bool), side, placement, offset)
+
+        if isinstance(value, np.ndarray):
+            if value.dtype == bool:
+                if value.shape != (n,):
+                    raise DataValidationError(
+                        f"{name}: boolean mask has {value.shape[0]} rows but the chart "
+                        f"data has {n}; masks must align with the chart data"
+                    )
+                return self._mask_points(value, side, placement, offset)
+            if np.issubdtype(value.dtype, np.integer):
+                points = []
+                for item in value:
+                    bar = int(item)
+                    timestamp = self._resolve_position_time(bar, f"{name} entry")
+                    points.append((timestamp, self._placement_price(bar, placement, offset)))
+                return points
+            raise DataValidationError(
+                f"{name}: numeric arrays are ambiguous -- pass (time, price) pairs, a "
+                "price Series, integer bar indices, or a boolean mask"
+            )
+
+        if isinstance(value, pd.Series):
+            points = []
+            for timestamp, price in value.items():
+                if pd.isna(price):
+                    continue
+                resolved = self._resolve_position_time(timestamp, f"{name} time")
+                points.append((resolved, float(price)))
+            return points
+
+        if isinstance(value, (list, tuple)):
+            if not value:
+                return []
+            if all(isinstance(item, (bool, np.bool_)) for item in value):
+                if len(value) != n:
+                    raise DataValidationError(
+                        f"{name}: boolean mask has {len(value)} rows but the chart data "
+                        f"has {n}; masks must align with the chart data"
+                    )
+                return self._mask_points(np.asarray(value, dtype=bool), side, placement, offset)
+            if all(isinstance(item, (list, tuple)) and len(item) == 2 for item in value):
+                points = []
+                for time, price in value:
+                    if isinstance(price, bool) or not isinstance(price, (int, float, np.integer, np.floating)):
+                        raise DataValidationError(
+                            f"{name}: pair prices must be numbers, got {price!r}"
+                        )
+                    points.append(
+                        (self._resolve_position_time(time, f"{name} time"), float(price))
+                    )
+                return points
+            points = []
+            for item in value:
+                if isinstance(item, (list, tuple)):
+                    raise DataValidationError(
+                        f"{name}: mixtures of scalars and (time, price) pairs are not "
+                        "supported; use one form throughout"
+                    )
+                if isinstance(item, float):
+                    raise DataValidationError(
+                        f"{name}: a list of numbers like {value[:3]!r} is ambiguous "
+                        "(prices or bar indices?); pass (time, price) pairs, a price "
+                        "Series, integer bar indices, or a boolean mask"
+                    )
+                resolved = self._resolve_position_time(item, f"{name} entry")
+                if isinstance(item, (int, np.integer)) and not isinstance(item, bool):
+                    points.append((resolved, self._placement_price(int(item), placement, offset)))
+                else:
+                    points.append(
+                        (resolved, self._placement_price(self._lookup_bar(resolved), placement, offset))
+                    )
+            return points
+
+        raise DataValidationError(
+            f"{name}: unsupported input of type {type(value).__name__}; pass a boolean "
+            "mask, a price Series, a list of times/bar indices, or (time, price) pairs"
+        )
+
+    def add_signals(
+        self,
+        buy_signals=None,
+        sell_signals=None,
+        *,
+        buy_color: "str | None" = None,
+        sell_color: "str | None" = None,
+        buy_label: str = "Buy",
+        sell_label: str = "Sell",
+        size: int = 10,
+        alpha: float = 0.95,
+        offset: float = 0.3,
+        placement: "str | None" = None,
+        show_hover: bool = True,
+        legend: bool = True,
+    ) -> Annotation:
+        """Plot buy and sell signal markers on the price chart.
+
+        Signals are drawn as up-triangles (buys, below the candle) and
+        inverted triangles (sells, above the candle) by default.
+
+        Parameters
+        ----------
+        buy_signals, sell_signals:
+            Any of: a **boolean mask** (Series/array of ``len(data)``), a
+            **price Series** (indexed like the chart data), a **list of
+            times or bar indices** (priced per ``placement``), or a **list
+            of ``(time, price)`` pairs**.
+        buy_color, sell_color:
+            Marker colors (default: the theme's bull / bear colors).
+        buy_label, sell_label:
+            Marker and legend labels.
+        size:
+            Marker size in pixels.
+        alpha:
+            Marker opacity.
+        offset:
+            Distance from the candle as a fraction of the bar's high-low
+            range (used by the ``"below"`` / ``"above"`` placements).
+        placement:
+            ``None`` (default) puts buys below and sells above the candles;
+            ``"close"``, ``"below"`` or ``"above"`` forces one behavior.
+        show_hover:
+            Attach a hover readout (side, price, time).
+        legend:
+            Add legend entries for each side.
+
+        Returns
+        -------
+        Annotation
+            Handle covering both sides' renderers.
+        """
+        if placement is None:
+            buy_placement, sell_placement = "below", "above"
+        elif placement in ("below", "above", "close"):
+            buy_placement = sell_placement = placement
+        else:
+            raise ValueError(
+                f"placement must be None, 'below', 'above' or 'close', got {placement!r}"
+            )
+        if offset < 0:
+            raise ValueError(f"offset must be >= 0, got {offset!r}")
+        size = _positive_int(size, "size")
+        alpha = _validate_alpha(alpha)
+
+        buy_points = self._signal_points(buy_signals, "buy", buy_placement, offset)
+        sell_points = self._signal_points(sell_signals, "sell", sell_placement, offset)
+
+        record = Annotation(kind="signal", label=f"{buy_label} / {sell_label}")
+        specs = (
+            ("buy", buy_points, buy_color or self._theme.bull_color, "triangle", buy_label),
+            ("sell", sell_points, sell_color or self._theme.bear_color, "inverted_triangle", sell_label),
+        )
+        for side, points, color, shape, label in specs:
+            if not points:
+                continue
+            times = [time for time, _ in points]
+            prices = [price for _, price in points]
+            texts = [label] * len(points)
+            renderer, hover, _ = render_point_markers(
+                self._price,
+                times,
+                prices,
+                texts,
+                theme=self._theme,
+                color=color,
+                marker_shape=shape,
+                size=size,
+                alpha=alpha,
+                hover_label="Signal",
+                show_hover=show_hover,
+            )
+            record.renderers.append(renderer)
+            if legend:
+                self._ensure_legend(self._price)
+                self._add_annotation_legend(label, [renderer])
+        self._annotation_records.append(record)
+        return record
+
+    def _add_annotation_legend(self, label: str, renderers) -> None:
+        legend_obj = self._legends.get(self._price)
+        if legend_obj is not None:
+            self._add_legend_item(legend_obj, label, renderers)
+
+    def _add_legend_item(self, legend_obj, label: str, renderers) -> None:
+        from .panels import add_legend_item
+
+        add_legend_item(self._price, legend_obj, label, renderers)
+
+    def add_marker(
+        self,
+        x,
+        y: float,
+        *,
+        marker: str = "circle",
+        color: "str | None" = None,
+        size: int = 8,
+        alpha: float = 0.95,
+        label: "str | None" = None,
+        show_hover: bool = True,
+        legend: bool = False,
+    ) -> Annotation:
+        """Plot a single marker (e.g. an entry or exit event) on the chart.
+
+        Parameters
+        ----------
+        x:
+            Time (datetime or bar index).
+        y:
+            Price.
+        marker:
+            Bokeh marker name (``"circle"``, ``"triangle"``,
+            ``"inverted_triangle"``, ``"diamond"``, ``"square"``, ...).
+        label:
+            Legend / hover text (default: ``"Marker"``).
+        """
+        from bokeh.core.enums import MarkerType
+
+        if marker not in MarkerType:
+            raise ValueError(f"unknown marker {marker!r}; valid markers: {sorted(MarkerType)}")
+        timestamp = self._resolve_position_time(x, "marker x")
+        if isinstance(y, bool) or not isinstance(y, (int, float, np.integer, np.floating)):
+            raise DataValidationError(f"marker y must be a number, got {y!r}")
+        y = float(y)
+        size = _positive_int(size, "size")
+        alpha = _validate_alpha(alpha)
+        resolved_label = label or "Marker"
+
+        renderer, hover, _ = render_point_markers(
+            self._price,
+            [timestamp],
+            [y],
+            [resolved_label],
+            theme=self._theme,
+            color=color or self._theme.crosshair_color,
+            marker_shape=marker,
+            size=size,
+            alpha=alpha,
+            hover_label="Marker",
+            show_hover=show_hover,
+        )
+        record = Annotation(kind="marker", label=resolved_label, renderers=[renderer])
+        if legend:
+            self._ensure_legend(self._price)
+            self._add_annotation_legend(resolved_label, [renderer])
+        self._annotation_records.append(record)
+        return record
+
+    def add_hline(
+        self,
+        price: float,
+        *,
+        color: "str | None" = None,
+        style: str = "dashed",
+        width: float = 1.0,
+        alpha: float = 0.8,
+        label: "str | None" = None,
+        show_label: bool = True,
+        label_position: str = "right",
+        legend: bool = False,
+    ) -> Annotation:
+        """Horizontal support / resistance line spanning the whole chart.
+
+        Parameters
+        ----------
+        price:
+            Level price.
+        color:
+            Line color (default: the theme's crosshair color).
+        label:
+            Level text shown next to the line (and in the legend).
+        label_position:
+            ``"right"`` or ``"left"`` chart edge.
+        """
+        if isinstance(price, bool) or not isinstance(price, (int, float, np.integer, np.floating)):
+            raise DataValidationError(f"hline price must be a number, got {price!r}")
+        price = float(price)
+        style = validate_line_style(style)
+        alpha = _validate_alpha(alpha)
+        width = _validate_width(width)
+        if label_position not in ("left", "right"):
+            raise ValueError(
+                f"label_position must be 'left' or 'right', got {label_position!r}"
+            )
+        resolved_color = color or self._theme.crosshair_color
+
+        span = render_level_span(
+            self._price, price, color=resolved_color, style=style, width=width, alpha=alpha
+        )
+        record = Annotation(kind="hline", label=label, layouts=[span])
+        if label is not None and show_label:
+            x = self._data.index[-1] if label_position == "right" else self._data.index[0]
+            level_label = render_level_label(
+                self._price,
+                x,
+                price,
+                label,
+                theme=self._theme,
+                color=resolved_color,
+                position=label_position,
+            )
+            record.layouts.append(level_label)
+        if legend and label is not None:
+            # Spans cannot join glyph legends; note the level in the legend
+            # is skipped for layout-only annotations.
+            pass
+        self._annotation_records.append(record)
+        return record
+
+    def _resolve_point(self, point, name: str) -> "tuple[pd.Timestamp, float]":
+        """Resolve a ``(time_or_index, price)`` point."""
+        if not isinstance(point, (list, tuple)) or len(point) != 2:
+            raise DataValidationError(
+                f"{name} must be a (time, price) pair, got {point!r}"
+            )
+        time, price = point
+        if isinstance(price, bool) or not isinstance(price, (int, float, np.integer, np.floating)):
+            raise DataValidationError(f"{name} price must be a number, got {price!r}")
+        return self._resolve_position_time(time, f"{name} time"), float(price)
+
+    def add_trendline(
+        self,
+        start,
+        end,
+        *,
+        extend: str = "none",
+        color: "str | None" = None,
+        style: str = "solid",
+        width: float = 1.5,
+        alpha: float = 1.0,
+        label: str = "Trendline",
+        show_hover: bool = True,
+        legend: bool = False,
+    ) -> Annotation:
+        """Trendline between two ``(time_or_index, price)`` points.
+
+        Parameters
+        ----------
+        start, end:
+            ``(time, price)`` pairs (times may be bar indices).
+        extend:
+            ``"none"`` (segment only), ``"right"`` (project the ray to the
+            last chart bar) or ``"both"`` (project to the first and last
+            bars).  Projections use the line's slope.
+        """
+        x0, y0 = self._resolve_point(start, "trendline start")
+        x1, y1 = self._resolve_point(end, "trendline end")
+        if x0 == x1:
+            raise DataValidationError(
+                "trendline start and end must have different times"
+            )
+        if extend not in ("none", "right", "both"):
+            raise ValueError(f"extend must be 'none', 'right' or 'both', got {extend!r}")
+
+        if extend in ("right", "both"):
+            last_time = pd.Timestamp(self._data.index[-1])
+            if last_time > x1:
+                y_target = extend_trendline(x0, y0, x1, y1, last_time)
+                x1, y1 = last_time, y_target
+        if extend == "both":
+            first_time = pd.Timestamp(self._data.index[0])
+            if first_time < x0:
+                y_target = extend_trendline(x1, y1, x0, y0, first_time)
+                x0, y0 = first_time, y_target
+
+        renderer, hover = render_trendline(
+            self._price,
+            x0,
+            y0,
+            x1,
+            y1,
+            theme=self._theme,
+            color=color or self._theme.text,
+            style=style,
+            width=width,
+            alpha=alpha,
+            label=label,
+            show_hover=show_hover,
+        )
+        record = Annotation(kind="trendline", label=label, renderers=[renderer])
+        if legend:
+            self._ensure_legend(self._price)
+            self._add_annotation_legend(label, [renderer])
+        self._annotation_records.append(record)
+        return record
+
+    def add_rectangle(
+        self,
+        left,
+        right,
+        top: float,
+        bottom: float,
+        *,
+        color: "str | None" = None,
+        fill_alpha: float = 0.15,
+        line_color: "str | None" = None,
+        line_alpha: float = 0.6,
+        line_width: float = 1.0,
+        label: str = "Zone",
+        show_hover: bool = True,
+        legend: bool = False,
+    ) -> Annotation:
+        """Rectangle zone between two times and two prices.
+
+        ``left``/``right`` accept times or bar indices and are swapped
+        automatically when reversed; ``top``/``bottom`` likewise.
+        """
+        left_time = self._resolve_position_time(left, "rectangle left")
+        right_time = self._resolve_position_time(right, "rectangle right")
+        if left_time > right_time:
+            left_time, right_time = right_time, left_time
+        if left_time == right_time:
+            raise DataValidationError("rectangle left and right must differ")
+        if isinstance(top, bool) or isinstance(bottom, bool) or not isinstance(top, (int, float, np.integer, np.floating)) or not isinstance(bottom, (int, float, np.integer, np.floating)):
+            raise DataValidationError("rectangle top/bottom must be numbers")
+        top, bottom = float(top), float(bottom)
+        if top < bottom:
+            top, bottom = bottom, top
+
+        resolved_color = color or self._theme.crosshair_color
+        renderer, hover = render_rectangle(
+            self._price,
+            left_time,
+            right_time,
+            top,
+            bottom,
+            theme=self._theme,
+            fill_color=resolved_color,
+            fill_alpha=fill_alpha,
+            line_color=line_color or resolved_color,
+            line_alpha=line_alpha,
+            line_width=line_width,
+            label=label,
+            show_hover=show_hover,
+            hover_kind="Zone",
+        )
+        record = Annotation(kind="rectangle", label=label, renderers=[renderer])
+        if legend:
+            self._ensure_legend(self._price)
+            self._add_annotation_legend(label, [renderer])
+        self._annotation_records.append(record)
+        return record
+
+    def add_fvg(
+        self,
+        start_time,
+        end_time,
+        top: float,
+        bottom: float,
+        *,
+        direction: "str | None" = None,
+        color: "str | None" = None,
+        fill_alpha: float = 0.12,
+        line_alpha: float = 0.4,
+        line_width: float = 1.0,
+        label: "str | None" = None,
+        show_hover: bool = True,
+        legend: bool = False,
+    ) -> Annotation:
+        """Fair Value Gap zone between two times and two prices.
+
+        Parameters
+        ----------
+        direction:
+            ``"bullish"`` (green fill), ``"bearish"`` (red fill) or ``None``
+            (neutral theme color) unless ``color`` is given.
+        label:
+            Zone label (default: ``"Bullish FVG"`` / ``"Bearish FVG"`` /
+            ``"FVG"``).
+        """
+        if direction not in (None, "bullish", "bearish"):
+            raise ValueError(
+                f"direction must be None, 'bullish' or 'bearish', got {direction!r}"
+            )
+        if color is None:
+            color = {
+                "bullish": self._theme.bull_color,
+                "bearish": self._theme.bear_color,
+                None: self._theme.crosshair_color,
+            }[direction]
+        if label is None:
+            label = {
+                "bullish": "Bullish FVG",
+                "bearish": "Bearish FVG",
+                None: "FVG",
+            }[direction]
+
+        start = self._resolve_position_time(start_time, "fvg start_time")
+        end = self._resolve_position_time(end_time, "fvg end_time")
+        if start > end:
+            start, end = end, start
+        if start == end:
+            raise DataValidationError("fvg start_time and end_time must differ")
+        if isinstance(top, bool) or isinstance(bottom, bool) or not isinstance(top, (int, float, np.integer, np.floating)) or not isinstance(bottom, (int, float, np.integer, np.floating)):
+            raise DataValidationError("fvg top/bottom must be numbers")
+        top, bottom = float(top), float(bottom)
+        if top < bottom:
+            top, bottom = bottom, top
+
+        renderer, hover = render_rectangle(
+            self._price,
+            start,
+            end,
+            top,
+            bottom,
+            theme=self._theme,
+            fill_color=color,
+            fill_alpha=fill_alpha,
+            line_color=color,
+            line_alpha=line_alpha,
+            line_width=line_width,
+            label=label,
+            show_hover=show_hover,
+            hover_kind="FVG",
+            direction_text=direction,
+        )
+        record = Annotation(kind="fvg", label=label, renderers=[renderer])
+        if legend:
+            self._ensure_legend(self._price)
+            self._add_annotation_legend(label, [renderer])
+        self._annotation_records.append(record)
+        return record
+
+    def add_fvgs(self, fvgs, **options) -> "list[Annotation]":
+        """Plot multiple FVG zones, e.g. from :func:`tradingplot.find_fvgs`.
+
+        Each item must be a mapping with ``direction``, ``top``, ``bottom``,
+        ``start_time`` and ``end_time`` (extra keys such as ``gap_pct`` are
+        ignored).  ``options`` forward to :meth:`add_fvg`.
+        """
+        records = []
+        for zone in fvgs:
+            if not isinstance(zone, dict):
+                raise TypeError(
+                    f"fvgs must be mappings as returned by tradingplot.find_fvgs, "
+                    f"got {type(zone).__name__}"
+                )
+            missing = [
+                key
+                for key in ("direction", "top", "bottom", "start_time", "end_time")
+                if key not in zone
+            ]
+            if missing:
+                raise DataValidationError(f"fvg zone is missing key(s) {missing}: {zone!r}")
+            records.append(
+                self.add_fvg(
+                    zone["start_time"],
+                    zone["end_time"],
+                    zone["top"],
+                    zone["bottom"],
+                    direction=zone["direction"],
+                    **options,
+                )
+            )
+        return records
+
+    def add_fibonacci(
+        self,
+        start,
+        end,
+        *,
+        levels=FIB_LEVELS,
+        color: str = FIB_COLOR,
+        style: str = "solid",
+        width: float = 1.0,
+        alpha: float = 0.9,
+        extend: str = "right",
+        price_format: str = "{:,.2f}",
+        show_labels: bool = True,
+        label: str = "Fibonacci",
+        legend: bool = False,
+    ) -> Annotation:
+        """Fibonacci retracement levels over a price swing.
+
+        Parameters
+        ----------
+        start, end:
+            ``(time, price)`` swing points (level ``0`` sits at *end*,
+            level ``1`` at *start* -- the retracement convention).
+        levels:
+            Fractions in ``[0, 1]`` to draw (default: the standard
+            ``0 / 0.236 / 0.382 / 0.5 / 0.618 / 0.786 / 1`` set).
+        extend:
+            ``"none"`` / ``"right"`` / ``"both"``; ``"right"`` extends the
+            levels to the last chart bar (TradingView behavior).
+
+        Returns
+        -------
+        Annotation
+            With ``data={"levels": {"0.618": 123.45, ...}}`` resolved to
+            actual prices.
+        """
+        x0, y0 = self._resolve_point(start, "fibonacci start")
+        x1, y1 = self._resolve_point(end, "fibonacci end")
+        if x0 == x1:
+            raise DataValidationError("fibonacci start and end must have different times")
+
+        renderers, layouts, resolved = render_fibonacci(
+            self._price,
+            x0,
+            y0,
+            x1,
+            y1,
+            theme=self._theme,
+            levels=levels,
+            color=color,
+            style=style,
+            width=width,
+            alpha=alpha,
+            extend=extend,
+            price_format=price_format,
+            show_labels=show_labels,
+            first_time=pd.Timestamp(self._data.index[0]),
+            last_time=pd.Timestamp(self._data.index[-1]),
+        )
+        record = Annotation(
+            kind="fibonacci", label=label, renderers=renderers, layouts=layouts, data={"levels": resolved}
+        )
+        if legend and renderers:
+            self._ensure_legend(self._price)
+            self._add_annotation_legend(label, renderers)
+        self._annotation_records.append(record)
+        return record
+
+    def add_bos(
+        self,
+        start,
+        end,
+        *,
+        direction: str = "bullish",
+        label: "str | None" = None,
+        color: "str | None" = None,
+        style: str = "dashed",
+        width: float = 1.5,
+        alpha: float = 0.9,
+        marker: bool = True,
+        show_hover: bool = True,
+        legend: bool = False,
+    ) -> Annotation:
+        """Break of Structure: line from a swing point to its break.
+
+        Parameters
+        ----------
+        start, end:
+            ``(time, price)`` pairs -- the structure swing point and the
+            break point.
+        direction:
+            ``"bullish"`` (break above a prior high) or ``"bearish"``.
+        label:
+            Text at the break point (default ``"BOS"``), colored by
+            direction.
+        """
+        return self._add_structure_break(
+            "bos",
+            start,
+            end,
+            direction=direction,
+            label=label or "BOS",
+            color=color,
+            style=style,
+            width=width,
+            alpha=alpha,
+            marker=marker,
+            show_hover=show_hover,
+            legend=legend,
+        )
+
+    def add_choch(
+        self,
+        start,
+        end,
+        *,
+        direction: str = "bullish",
+        label: "str | None" = None,
+        color: "str | None" = None,
+        style: str = "dashed",
+        width: float = 1.5,
+        alpha: float = 0.9,
+        marker: bool = True,
+        show_hover: bool = True,
+        legend: bool = False,
+    ) -> Annotation:
+        """Change of Character: line from a swing point to its break.
+
+        Same parameters as :meth:`add_bos`; the label defaults to
+        ``"CHoCH"`` to mark a trend-character change.
+        """
+        return self._add_structure_break(
+            "choch",
+            start,
+            end,
+            direction=direction,
+            label=label or "CHoCH",
+            color=color,
+            style=style,
+            width=width,
+            alpha=alpha,
+            marker=marker,
+            show_hover=show_hover,
+            legend=legend,
+        )
+
+    def _add_structure_break(
+        self,
+        kind: str,
+        start,
+        end,
+        *,
+        direction: str,
+        label: str,
+        color,
+        style: str,
+        width: float,
+        alpha: float,
+        marker: bool,
+        show_hover: bool,
+        legend: bool,
+    ) -> Annotation:
+        if direction not in ("bullish", "bearish"):
+            raise ValueError(
+                f"direction must be 'bullish' or 'bearish', got {direction!r}"
+            )
+        x0, y0 = self._resolve_point(start, f"{kind} start")
+        x1, y1 = self._resolve_point(end, f"{kind} end")
+        if x0 == x1:
+            raise DataValidationError(f"{kind} start and end must have different times")
+        resolved_color = color or (
+            self._theme.bull_color if direction == "bullish" else self._theme.bear_color
+        )
+        renderers, layouts, hover = render_structure_break(
+            self._price,
+            x0,
+            y0,
+            x1,
+            y1,
+            theme=self._theme,
+            color=resolved_color,
+            style=style,
+            width=width,
+            alpha=alpha,
+            label=label,
+            direction=direction,
+            marker=marker,
+            show_hover=show_hover,
+        )
+        record = Annotation(
+            kind=kind, label=label, renderers=renderers, layouts=layouts, data={"direction": direction}
+        )
+        if legend and renderers:
+            self._ensure_legend(self._price)
+            self._add_annotation_legend(label, renderers)
+        self._annotation_records.append(record)
+        return record
+
+    def add_text(
+        self,
+        x,
+        y: float,
+        text: str,
+        *,
+        color: "str | None" = None,
+        size: int = 10,
+        anchor: str = "center_center",
+        align: str = "center",
+        x_offset: int = 0,
+        y_offset: int = 0,
+        font_style: str = "normal",
+        background: bool = False,
+    ) -> Annotation:
+        """Text annotation at data coordinates.
+
+        Parameters
+        ----------
+        x, y:
+            Time (or bar index) and price to anchor the text.
+        text:
+            The text to display.
+        color:
+            Text color (default: the theme's text color).
+        size:
+            Font size in pixels.
+        anchor:
+            Which point of the text box sits at ``(x, y)`` -- a
+            ``"{vertical}_{horizontal}"`` name such as ``"center_center"``,
+            ``"bottom_left"``, ``"top_right"``.
+        background:
+            Draw a themed chip behind the text.
+        """
+        timestamp = self._resolve_position_time(x, "text x")
+        if isinstance(y, bool) or not isinstance(y, (int, float, np.integer, np.floating)):
+            raise DataValidationError(f"text y must be a number, got {y!r}")
+        y = float(y)
+        size = _positive_int(size, "size")
+        resolved_color = color or self._theme.text
+        background_color = self._theme.background if background else None
+        border_color = self._theme.grid if background else None
+
+        label = render_text(
+            self._price,
+            timestamp,
+            y,
+            text,
+            color=resolved_color,
+            size=size,
+            anchor=anchor,
+            align=align,
+            x_offset=x_offset,
+            y_offset=y_offset,
+            font_style=font_style,
+            background_color=background_color,
+            border_color=border_color,
+        )
+        record = Annotation(kind="text", label=str(text), layouts=[label])
+        self._annotation_records.append(record)
+        return record
+
+    @property
+    def annotations(self) -> "tuple[Annotation, ...]":
+        """Annotations added to this chart so far."""
+        return tuple(self._annotation_records)
+
+    # ------------------------------------------------------------------
     # public surface
     # ------------------------------------------------------------------
     @property
@@ -1162,23 +2060,14 @@ class Chart:
             f"volume={self._volume_figure is not None}, "
             f"indicators={len(self._indicator_records)}, "
             f"positions={len(self._position_records)}, "
-            f"trades={len(self._trade_records)})"
+            f"trades={len(self._trade_records)}, "
+            f"annotations={len(self._annotation_records)})"
         )
 
 
 def _validate_width(width) -> float:
-    if isinstance(width, bool) or not isinstance(width, (int, float, np.integer, np.floating)):
-        raise ValueError(f"width must be a positive number, got {width!r}")
-    width = float(width)
-    if width <= 0 or not np.isfinite(width):
-        raise ValueError(f"width must be a positive number, got {width!r}")
-    return width
+    return validate_positive_number(width, name="width")
 
 
 def _validate_alpha(alpha) -> float:
-    if isinstance(alpha, bool) or not isinstance(alpha, (int, float, np.integer, np.floating)):
-        raise ValueError(f"alpha must be in (0, 1], got {alpha!r}")
-    alpha = float(alpha)
-    if not 0 < alpha <= 1:
-        raise ValueError(f"alpha must be in (0, 1], got {alpha!r}")
-    return alpha
+    return validate_alpha(alpha)
