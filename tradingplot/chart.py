@@ -613,7 +613,7 @@ class Chart:
     ) -> Indicator:
         """Plot an arbitrary series -- e.g. an indicator you computed yourself.
 
-        This is the low-level escape hatch: anything plotable as a line
+        This is the low-level escape hatch: anything plottable as a line
         (normalized volumes, custom scores, externally computed signals) can
         go on the price chart or its own panel without registering anything.
 
@@ -952,6 +952,7 @@ class Chart:
         exit_price: "float | None" = None,
         *,
         label: "str | None" = None,
+        size: "float | None" = None,
         **options,
     ) -> Position:
         """Plot a long position tool.
@@ -972,6 +973,9 @@ class Chart:
             the PnL readout.
         label:
             Optional text replacing ``LONG`` in the position box.
+        size:
+            Optional position size in units.  When supplied, potential
+            profit/loss and realized PnL are shown in account currency.
         **options:
             Rendering options forwarded to :meth:`add_position`
             (``zone_alpha``, ``line_width``, ``price_format``, ``show_labels``).
@@ -992,6 +996,7 @@ class Chart:
             exit_time=self._resolve_position_time(exit_time, "exit_time"),
             exit_price=exit_price,
             label=label,
+            size=size,
         )
         return self.add_position(position, **options)
 
@@ -1005,13 +1010,15 @@ class Chart:
         exit_price: "float | None" = None,
         *,
         label: "str | None" = None,
+        size: "float | None" = None,
         **options,
     ) -> Position:
         """Plot a short position tool.
 
         Same as :meth:`add_long_position` but for a short position: the
         reward zone spans entry -> ``tp`` **below** the entry and the risk
-        zone entry -> ``sl`` above it (``tp < entry < sl``).
+        zone entry -> ``sl`` above it (``tp < entry < sl``).  Accepts the
+        same ``size`` and rendering options as :meth:`add_long_position`.
         """
         position = Position(
             direction="short",
@@ -1022,6 +1029,7 @@ class Chart:
             exit_time=self._resolve_position_time(exit_time, "exit_time"),
             exit_price=exit_price,
             label=label,
+            size=size,
         )
         return self.add_position(position, **options)
 
@@ -1410,8 +1418,21 @@ class Chart:
         marker:
             Bokeh marker name (``"circle"``, ``"triangle"``,
             ``"inverted_triangle"``, ``"diamond"``, ``"square"``, ...).
+        color:
+            Marker color (default: the theme's crosshair color).
+        size, alpha:
+            Marker size in pixels and opacity in ``(0, 1]``.
         label:
             Legend / hover text (default: ``"Marker"``).
+        show_hover:
+            Attach a hover readout with label, price and time.
+        legend:
+            Add a clickable legend entry.
+
+        Returns
+        -------
+        Annotation
+            Handle containing the marker renderer.
         """
         from bokeh.core.enums import MarkerType
 
@@ -1466,10 +1487,22 @@ class Chart:
             Level price.
         color:
             Line color (default: the theme's crosshair color).
+        style, width, alpha:
+            Dash style, line width in pixels and opacity.
         label:
-            Level text shown next to the line (and in the legend).
+            Level text shown next to the line.
+        show_label:
+            Draw the edge label when *label* is supplied.
         label_position:
             ``"right"`` or ``"left"`` chart edge.
+        legend:
+            Reserved for API consistency; infinite ``Span`` layouts do not
+            participate in Bokeh glyph legends.
+
+        Returns
+        -------
+        Annotation
+            Handle containing the span and optional label layout.
         """
         if isinstance(price, bool) or not isinstance(price, (int, float, np.integer, np.floating)):
             raise DataValidationError(f"hline price must be a number, got {price!r}")
@@ -1602,7 +1635,14 @@ class Chart:
         """Rectangle zone between two times and two prices.
 
         ``left``/``right`` accept times or bar indices and are swapped
-        automatically when reversed; ``top``/``bottom`` likewise.
+        automatically when reversed; ``top``/``bottom`` likewise.  The
+        remaining arguments control fill/line color, opacity and width,
+        the zone label, hover readout and optional legend entry.
+
+        Returns
+        -------
+        Annotation
+            Handle containing the rectangle renderer.
         """
         left_time = self._resolve_position_time(left, "rectangle left")
         right_time = self._resolve_position_time(right, "rectangle right")
@@ -1660,12 +1700,26 @@ class Chart:
 
         Parameters
         ----------
+        start_time, end_time:
+            Zone boundaries as datetimes or bar indices; reversed bounds are
+            swapped automatically.
+        top, bottom:
+            Price boundaries; reversed values are swapped automatically.
         direction:
             ``"bullish"`` (green fill), ``"bearish"`` (red fill) or ``None``
             (neutral theme color) unless ``color`` is given.
+        color, fill_alpha, line_alpha, line_width:
+            Zone color and fill/line styling.
         label:
             Zone label (default: ``"Bullish FVG"`` / ``"Bearish FVG"`` /
             ``"FVG"``).
+        show_hover, legend:
+            Attach a hover readout and/or a clickable legend entry.
+
+        Returns
+        -------
+        Annotation
+            Handle containing the FVG rectangle renderer.
         """
         if direction not in (None, "bullish", "bearish"):
             raise ValueError(

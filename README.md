@@ -8,20 +8,25 @@ developers who want to inspect OHLCV market data, indicators, signals and
 trades without leaving Python.  Charts work in standalone scripts (open in a
 browser) and in Jupyter notebooks (inline rendering).
 
-> **Status:** Milestone 5 of 6 — annotations.  Final docs & polish milestone
-> next; see the [roadmap](#roadmap).
+> **Status:** Complete — all six milestones are implemented, tested and
+> documented.  See the [documentation site](docs/index.html), [API
+> reference](docs/api.html) and [roadmap](#roadmap).
 
 ## Installation
 
-Requires **Python 3.10+**.  Once published to PyPI: `pip install tradingplot`.
-For now, install from a checkout of this repository:
+Requires **Python 3.10+**.  For a published release, use
+`python -m pip install tradingplot`; this checkout can be installed directly
+from the repository root:
 
 ```bash
-pip install -e .            # library only
-pip install -e ".[dev]"     # + pytest for the test suite
+python -m pip install -e .             # library only
+python -m pip install -e ".[dev]"      # + pytest for the test suite
+python -m pip install -e ".[backtesting]"  # + backtesting.py integration
 ```
 
 Core dependencies: `bokeh>=3.4`, `pandas>=1.5`, `numpy>=1.23`.
+The [installation guide](docs/installation.html) also covers the OHLCV data
+contract, Jupyter/standalone output and troubleshooting.
 
 ## Quick start
 
@@ -126,6 +131,7 @@ chart.add_long_position(
     tp=2470,
     entry_time=entry_time,   # or an integer bar index into the chart data
     exit_time=exit_time,
+    size=100,                # optional -> account-currency profit/loss amounts
 )
 chart.add_short_position(entry=101.5, sl=104, tp=97,
                          entry_time="2025-03-10", exit_time="2025-03-24")
@@ -206,7 +212,10 @@ Conversion rules (`tradingplot.trades_to_positions`):
 - Extra columns (`Commission`, `Duration`, `Tag`, indicator columns, ...)
   are ignored; an empty trades frame is a no-op.
 
-Install the optional dependency with `pip install "tradingplot[backtesting]"`.
+Install the optional dependency with `python -m pip install "tradingplot[backtesting]"`.
+A complete runnable project is in
+[`examples/backtesting_project/`](examples/backtesting_project/README.md);
+regenerate all charts and the gallery with `python examples/render_all.py`.
 For other trade sources, convert your records to a compatible DataFrame —
 only `Size`, `EntryPrice` and (`EntryBar` or `EntryTime`) are required.
 
@@ -286,8 +295,10 @@ tradingplot/
 │       ├── validation.py   # OHLCV validation (never mutates the input)
 │       └── datetime.py     # datetime-index coercion, bar-width inference
 ├── examples/
+│   ├── render_all.py   # regenerate all charts + HTML gallery
+│   └── backtesting_project/  # runnable strategy + backtest runner
 ├── tests/
-├── docs/               # added in the documentation milestone
+├── docs/               # static site: overview, installation, API reference
 ├── pyproject.toml
 └── README.md
 ```
@@ -299,9 +310,13 @@ and no assumption is made about the instrument or timeframe.
 ## Testing
 
 ```bash
-pip install -e ".[dev]"
-pytest
+python -m pip install -e ".[dev,backtesting]"
+python -m pytest
+python examples/render_all.py   # optional: regenerate the HTML gallery
 ```
+
+The documentation site can be previewed from the repository root with
+`python -m http.server 8000 --directory .` and opening `docs/`.
 
 ## Roadmap
 
@@ -315,5 +330,6 @@ pytest
       (`stats["_trades"]`), entry/exit markers, missing SL/TP and open trades
 - [x] **Milestone 5 — Advanced annotations**: signals, S/R levels,
       trendlines, rectangles, Fibonacci, FVG, BOS/CHoCH, text
-- [ ] **Milestone 6 — Testing & documentation**: docs site, examples,
-      example backtesting project
+- [x] **Milestone 6 — Testing & documentation**: docs site, API reference,
+      installation guide, polished docstrings, examples and verified
+      backtesting project

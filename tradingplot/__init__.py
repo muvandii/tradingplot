@@ -41,7 +41,7 @@ from .themes import DARK, LIGHT, LINE_PALETTE, Theme, get_theme
 from .utils.datetime import ensure_datetime_index, infer_bar_width_ms
 from .utils.validation import validate_ohlcv
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 __all__ = [
     "Chart",

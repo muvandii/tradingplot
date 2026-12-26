@@ -1,4 +1,9 @@
-"""Chart themes and Bokeh figure styling."""
+"""Chart themes, palettes and Bokeh figure/legend styling.
+
+``DARK`` and ``LIGHT`` are ready-to-use :class:`Theme` instances.  Pass a
+theme name to :class:`tradingplot.Chart`, or build a custom immutable theme
+and override candle colors with :func:`with_colors`.
+"""
 
 from __future__ import annotations
 

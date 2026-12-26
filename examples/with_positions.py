@@ -18,15 +18,19 @@ from basic_candles import make_random_ohlcv
 
 
 def find_swing_points(close: pd.Series, window: int = 5):
-    """Locate simple swing lows/highs to anchor example positions on."""
+    """Locate simple swing lows/highs to anchor example positions on.
+
+    Include the candidate bar in both neighborhoods.  Excluding it made the
+    original comparison needlessly strict and could return no swings at all.
+    """
     lows, highs = [], []
     values = close.to_numpy()
     for i in range(window, len(values) - window):
-        left = values[i - window : i]
-        right = values[i + 1 : i + window + 1]
-        if values[i] == left.min() and values[i] <= right.min():
+        left = values[i - window : i + 1]
+        right = values[i : i + window + 1]
+        if values[i] <= left.min() and values[i] <= right.min():
             lows.append(i)
-        if values[i] == left.max() and values[i] >= right.max():
+        if values[i] >= left.max() and values[i] >= right.max():
             highs.append(i)
     return lows, highs
 
@@ -50,37 +54,40 @@ def main() -> None:
 
     # Long position: entry at a swing low, SL below, TP above (1:2 R:R).
     # The size expresses potential profit/loss in account currency.
-    if lows:
-        i = lows[0]
+    valid_lows = [i for i in lows if i >= 14]
+    if valid_lows:
+        i = valid_lows[0]
         entry = float(data["Close"].iloc[i])
-        stop = round(entry - 3 * float(data["Close"].rolling(10).std().iloc[i]), 2)
-        target = round(entry + 6 * float(data["Close"].rolling(10).std().iloc[i]), 2)
-        chart.add_long_position(
-            entry=entry,
-            sl=stop,
-            tp=target,
-            entry_time=index[i],
-            exit_time=index[min(i + 20, len(index) - 1)],
-            size=100.0,
-            label="Swing long",
-        )
+        atr_proxy = float((data["High"] - data["Low"]).rolling(14).mean().iloc[i])
+        if atr_proxy > 0:
+            chart.add_long_position(
+                entry=entry,
+                sl=round(entry - 3 * atr_proxy, 2),
+                tp=round(entry + 6 * atr_proxy, 2),
+                entry_time=index[i],
+                exit_time=index[min(i + 20, len(index) - 1)],
+                size=100.0,
+                label="Swing long",
+            )
 
     # Short position taken while the long is still open (overlapping trades).
     # Distinct per-zone opacity and border colors, like TradingView's tool.
-    if highs:
-        i = highs[-1]
+    valid_highs = [i for i in highs if i >= 14]
+    if valid_highs:
+        i = valid_highs[-1]
         entry = float(data["Close"].iloc[i])
         atr_proxy = float((data["High"] - data["Low"]).rolling(14).mean().iloc[i])
-        chart.add_short_position(
-            entry=entry,
-            sl=round(entry + 1.5 * atr_proxy, 2),
-            tp=round(entry - 3 * atr_proxy, 2),
-            entry_time=index[i],
-            exit_time=index[min(i + 12, len(index) - 1)],
-            exit_price=round(entry - 1.8 * atr_proxy, 2),  # actual exit -> PnL + marker
-            tp_alpha=0.25,
-            sl_alpha=0.15,
-        )
+        if atr_proxy > 0:
+            chart.add_short_position(
+                entry=entry,
+                sl=round(entry + 1.5 * atr_proxy, 2),
+                tp=round(entry - 3 * atr_proxy, 2),
+                entry_time=index[i],
+                exit_time=index[min(i + 12, len(index) - 1)],
+                exit_price=round(entry - 1.8 * atr_proxy, 2),  # actual exit -> PnL + marker
+                tp_alpha=0.25,
+                sl_alpha=0.15,
+            )
 
     # Entry-only position (no SL/TP yet): zones omitted, entry line only.
     chart.add_long_position(

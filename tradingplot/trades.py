@@ -4,8 +4,8 @@ A :class:`Trade` wraps a :class:`tradingplot.Position` plus the
 backtesting-specific metadata that does not belong in the position model:
 signed size, cash PnL, return percentage and open/closed status.
 
-Milestone 4 builds on milestone 3's position tools: each trade becomes a
-``Position`` (zones/lines) and additionally gets **entry/exit markers**
+The backtesting integration builds on the position tools: each trade becomes
+a ``Position`` (zones/lines) and additionally gets **entry/exit markers**
 arrows/triangles at the traded prices, colored to distinguish profitable
 from losing trades.
 """

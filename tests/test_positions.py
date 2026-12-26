@@ -808,3 +808,17 @@ def test_info_lines_helper():
     assert "Profit +100.00 (+10.00%)" in lines  # size=10 -> currency amounts
     assert "Loss -50.00 (-5.00%)" in lines
 
+
+def test_convenience_position_accepts_size(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    position = chart.add_long_position(
+        entry=100.0, sl=95.0, tp=110.0,
+        entry_time=ohlcv.index[10], exit_time=ohlcv.index[20], size=12.5,
+    )
+    assert position.size == pytest.approx(12.5)
+    assert position.reward_amount == pytest.approx(125.0)
+    short = chart.add_short_position(
+        entry=100.0, sl=105.0, tp=90.0,
+        entry_time=ohlcv.index[10], exit_time=ohlcv.index[20], size=2,
+    )
+    assert short.size == pytest.approx(2.0)
