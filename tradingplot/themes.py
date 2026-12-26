@@ -58,6 +58,19 @@ LIGHT = Theme(
 
 THEMES: dict[str, Theme] = {"dark": DARK, "light": LIGHT}
 
+# Default color cycle for indicator lines, assigned automatically when no
+# explicit color is passed to add_indicator / add_line.
+LINE_PALETTE: tuple[str, ...] = (
+    "#2962ff",  # blue
+    "#ff9800",  # orange
+    "#26c6da",  # cyan
+    "#ab47bc",  # purple
+    "#e91e63",  # pink
+    "#ffd54f",  # amber
+    "#66bb6a",  # green
+    "#42a5f5",  # light blue
+)
+
 
 def get_theme(theme: "str | Theme") -> Theme:
     """Resolve ``"dark"``, ``"light"`` or a :class:`Theme` instance."""
@@ -121,3 +134,17 @@ def style_figure(fig, theme: Theme, *, hide_x_axis: bool = False) -> None:
         # With a volume subplot below, the bottom axis of the price panel is
         # redundant -- TradingView shows dates only once, under the volume.
         fig.xaxis.visible = False
+
+
+def style_legend(legend, theme: Theme) -> None:
+    """Style a Bokeh legend with *theme* colors (in place)."""
+    legend.location = "top_left"
+    legend.label_text_color = theme.text
+    legend.label_text_font_size = "10px"
+    legend.background_fill_color = theme.background
+    legend.background_fill_alpha = 0.8
+    legend.border_line_color = theme.grid
+    legend.border_line_alpha = 0.9
+    legend.padding = 6
+    legend.spacing = 0
+    legend.click_policy = "hide"  # click a legend entry to toggle its renderers

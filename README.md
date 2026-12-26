@@ -8,9 +8,9 @@ developers who want to inspect OHLCV market data, indicators, signals and
 trades without leaving Python.  Charts work in standalone scripts (open in a
 browser) and in Jupyter notebooks (inline rendering).
 
-> **Status:** Milestone 1 of 6 — core candlestick + volume charting.  The
-> higher-level API (`add_indicator`, `add_positions`, `add_signals`, ...)
-> arrives in the following milestones; see the [roadmap](#roadmap).
+> **Status:** Milestone 2 of 6 — indicators.  Positions, backtesting
+> integration and advanced annotations arrive in the following milestones;
+> see the [roadmap](#roadmap).
 
 ## Installation
 
@@ -43,35 +43,97 @@ plus `volume` when `volume=True`.  The time axis may be a `DatetimeIndex` or
 a datetime column such as `Date`.  The input frame is **never modified** —
 validation works on a copy.
 
+## Technical indicators
+
 ```python
-chart = tp.Chart(
-    data,
-    theme="light",
-    title="BTCUSDT 1D",
-    width=1400,
-    height=560,
-    bull_color="#089981",   # custom candle colors
-    bear_color="#f23645",
-    wick_color=None,        # default: wick uses the body color
-)
+chart.add_indicator("EMA", data["Close"], color="orange", period=21)
+chart.add_indicator("BB", data["Close"], period=20)     # overlay + filled band
+chart.add_indicator("VWAP")                              # built from chart OHLCV
+chart.add_indicator("RSI", data["Close"], period=14)     # separate panel
+chart.add_indicator("MACD", data["Close"])               # separate panel
+chart.add_indicator("ATR", data["Close"])                # separate panel
+```
+
+**Built-ins:** `SMA`, `EMA`, `BB` (Bollinger Bands), `VWAP`, `ATR`, `RSI`,
+`MACD`.  Names are case-insensitive (`"bb"` / `"bollinger"` also work).
+
+- **Placement**: overlay indicators (`SMA`, `EMA`, `BB`, `VWAP`) draw on the
+  price chart; oscillator indicators (`RSI`, `MACD`, `ATR`) get their own
+  panel.  Override with `panel=False` / `panel=True` (or `"main"` / `"new"`).
+  Panels stack below the chart and share its x-axis and interactions.
+- **Inputs**: pass a `pandas.Series` (indexed like the chart data) or a 1-D
+  NumPy array of matching length.  When omitted, inputs are taken from the
+  chart's OHLCV columns (so `VWAP` needs a `volume` column).
+- **Styling**: `color`, `width`, `style` (`"solid"`, `"dashed"`, ...),
+  `alpha`, `label`, `legend=False`.  Without an explicit color, lines cycle
+  through a readable palette.
+- **Warm-up**: outputs keep leading NaN values (e.g. SMA has `period - 1`
+  NaNs) and simply don't render there — rows are never dropped, so values
+  always align 1:1 with the chart data.
+- **Hover & legend**: every figure gets a vertical-line hover readout that
+  includes indicator values; legend entries group an indicator's glyphs and
+  click-toggle them.
+
+### Custom indicators
+
+Register a compute function at runtime — no package modifications:
+
+```python
+import numpy as np
+import pandas as pd
+import tradingplot as tp
+
+@tp.register("WMA", placement="overlay")
+def weighted_moving_average(source, period=16):
+    weights = np.arange(1, period + 1, dtype=float)
+    values = source.rolling(period).apply(
+        lambda window: float(np.dot(window, weights) / weights.sum()), raw=True
+    )
+    return pd.DataFrame({"wma": values})
+
+chart.add_indicator("WMA", data["Close"], period=16, color="cyan")
+```
+
+Compute functions accept named inputs that match OHLCV columns (`source`,
+`open`, `high`, `low`, `close`, `volume` — matching columns are filled in
+from the chart automatically) plus arbitrary scalar parameters, and return a
+`DataFrame` (or `Series` / 1-D array) of outputs.  `tp.register(name, func,
+placement=..., hints=RenderHints(...))` also supports declarative hints for
+histograms, bands, reference lines, fixed y-ranges and labels — see
+`tradingplot.RenderHints`.
+
+For one-off lines there is a lower-level escape hatch:
+
+```python
+chart.add_line(my_series, label="My score", color="white", panel=True)
+```
+
+The computation layer is also usable standalone, without any chart:
+
+```python
+from tradingplot import indicators
+
+rsi = indicators.rsi(data["Close"], period=14)   # DataFrame aligned to data.index
 ```
 
 ### Interactions
 
 Pan, box zoom, wheel zoom (active by default), crosshair, reset and save are
-in the toolbar.  The price and volume panels share the x-axis, so panning or
-zooming either one keeps both in sync.  Hovering shows a vertical-line
-readout with OHLCV values.
+in the toolbar.  The price, volume and indicator panels share the x-axis, so
+panning or zooming any panel keeps all of them in sync.  Dates are shown
+only under the bottom-most panel, TradingView-style.
 
 ## Architecture
 
 ```
 tradingplot/
 ├── tradingplot/
-│   ├── chart.py        # Chart orchestration
+│   ├── chart.py        # Chart orchestration + panel/layout management
 │   ├── candles.py      # candlestick glyphs + hover
 │   ├── volume.py       # volume subplot glyphs + hover
-│   ├── themes.py       # Theme dataclass, dark/light palettes, figure styling
+│   ├── indicators.py   # indicator computation + registry (pure pandas/NumPy)
+│   ├── panels.py       # indicator rendering (overlays + panels)
+│   ├── themes.py       # Theme dataclass, palettes, figure/legend styling
 │   ├── errors.py       # exception hierarchy
 │   └── utils/
 │       ├── validation.py   # OHLCV validation (never mutates the input)
@@ -98,7 +160,7 @@ pytest
 
 - [x] **Milestone 1 — Core chart**: validation, candlesticks, volume,
       zoom/pan, dark & light themes
-- [ ] **Milestone 2 — Technical indicators**: overlays, sub-panels, custom
+- [x] **Milestone 2 — Technical indicators**: overlays, sub-panels, custom
       indicators (SMA, EMA, Bollinger Bands, VWAP, ATR, RSI, MACD)
 - [ ] **Milestone 3 — Position visualization**: long/short position tools
       with risk/reward zones and labels
