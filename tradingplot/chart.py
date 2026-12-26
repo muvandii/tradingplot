@@ -847,31 +847,64 @@ class Chart:
         position: Position,
         *,
         zone_alpha: float = DEFAULT_ZONE_ALPHA,
+        tp_alpha: "float | None" = None,
+        sl_alpha: "float | None" = None,
+        tp_border_color: "str | None" = None,
+        sl_border_color: "str | None" = None,
+        border_width: float = 1.0,
+        entry_line_color: "str | None" = None,
+        entry_line_style: str = "solid",
+        entry_line_width: float = 1.5,
         line_width: float = DEFAULT_LINE_WIDTH,
         price_format: str = DEFAULT_PRICE_FORMAT,
         show_labels: bool = True,
+        show_zone_labels: "bool | None" = None,
+        show_info_box: "bool | None" = None,
+        show_exit_marker: "bool | None" = None,
         show_hover: bool = True,
     ) -> Position:
-        """Plot a pre-built :class:`tradingplot.Position` on the price chart.
+        """Plot a TradingView-style position tool on the price chart.
 
-        The risk zone (entry -> SL), reward zone (entry -> TP), entry / SL /
-        TP lines and price labels span from the entry candle to the exit
-        candle.  Multiple overlapping positions are supported.  Hovering a
-        zone shows the position's full details.
+        A green translucent **take-profit zone** (entry -> TP) and a red
+        translucent **stop-loss zone** (entry -> SL) both span from the
+        entry candle to the exit candle, labeled with the potential profit /
+        loss (account currency when the position has a ``size``, otherwise
+        price units) and the percentage reward / risk.  A distinct entry
+        line separates the zones and shows the entry price; a position
+        information panel displays LONG/SHORT, the R:R ratio, entry / SL /
+        TP prices, potential profit and loss, the realized PnL when
+        available, and the entry -> exit timestamps.  Planned TP/SL levels
+        are preserved at their original prices; the actual exit price gets
+        its own marker.
 
         Parameters
         ----------
         position:
             A :class:`tradingplot.Position` instance.
         zone_alpha:
-            Fill opacity of the risk/reward zones, in ``(0, 1]``.
+            Default fill opacity of both zones, in ``(0, 1]``.
+        tp_alpha, sl_alpha:
+            Per-zone opacity overrides (default: *zone_alpha*).
+        tp_border_color, sl_border_color:
+            Zone border colors (default: the theme's bull / bear colors).
+        border_width:
+            Zone border width in pixels.
+        entry_line_color, entry_line_style, entry_line_width:
+            Entry line styling (default: theme text color, solid, 1.5 px).
         line_width:
-            Width of the entry / SL / TP lines in pixels.
+            Width of the SL/TP dashed level lines.
         price_format:
-            ``str.format`` template for price labels, e.g. ``"{:,.2f}"`` or
-            ``"{:.0f}"``.
+            ``str.format`` template for price labels, e.g. ``"{:,.2f}"``.
         show_labels:
-            Draw the price labels and the direction box.
+            Master switch for all textual layers.
+        show_zone_labels:
+            Potential profit/loss labels inside the zones (default follows
+            *show_labels*).
+        show_info_box:
+            The position information panel (default follows *show_labels*).
+        show_exit_marker:
+            The exit marker + price label (default follows *show_labels*;
+            only drawn when the position has an exit price).
         show_hover:
             Attach the per-position zone hover tool.
 
@@ -890,9 +923,20 @@ class Chart:
             position,
             theme=self._theme,
             zone_alpha=zone_alpha,
+            tp_alpha=tp_alpha,
+            sl_alpha=sl_alpha,
+            tp_border_color=tp_border_color,
+            sl_border_color=sl_border_color,
+            border_width=border_width,
+            entry_line_color=entry_line_color,
+            entry_line_style=entry_line_style,
+            entry_line_width=entry_line_width,
             line_width=line_width,
             price_format=price_format,
             show_labels=show_labels,
+            show_zone_labels=show_zone_labels,
+            show_info_box=show_info_box,
+            show_exit_marker=show_exit_marker,
             show_hover=show_hover,
         )
         self._position_records.append(position)

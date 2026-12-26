@@ -49,6 +49,7 @@ def main() -> None:
     chart.add_indicator("EMA", data["Close"], color="orange", period=21)
 
     # Long position: entry at a swing low, SL below, TP above (1:2 R:R).
+    # The size expresses potential profit/loss in account currency.
     if lows:
         i = lows[0]
         entry = float(data["Close"].iloc[i])
@@ -60,10 +61,12 @@ def main() -> None:
             tp=target,
             entry_time=index[i],
             exit_time=index[min(i + 20, len(index) - 1)],
+            size=100.0,
             label="Swing long",
         )
 
     # Short position taken while the long is still open (overlapping trades).
+    # Distinct per-zone opacity and border colors, like TradingView's tool.
     if highs:
         i = highs[-1]
         entry = float(data["Close"].iloc[i])
@@ -74,7 +77,9 @@ def main() -> None:
             tp=round(entry - 3 * atr_proxy, 2),
             entry_time=index[i],
             exit_time=index[min(i + 12, len(index) - 1)],
-            exit_price=round(entry - 1.8 * atr_proxy, 2),  # actual exit -> PnL readout
+            exit_price=round(entry - 1.8 * atr_proxy, 2),  # actual exit -> PnL + marker
+            tp_alpha=0.25,
+            sl_alpha=0.15,
         )
 
     # Entry-only position (no SL/TP yet): zones omitted, entry line only.

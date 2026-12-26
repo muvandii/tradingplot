@@ -283,6 +283,7 @@ def trades_to_positions(trades, *, index: "pd.DatetimeIndex | None" = None) -> l
                 exit_time=exit_time,
                 exit_price=exit_price,
                 label=f"Trade #{row_number}",
+                size=abs(size_value),
             )
         except DataValidationError as exc:
             raise DataValidationError(f"trade {row_number}: {exc}") from exc

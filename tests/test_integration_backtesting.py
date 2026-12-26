@@ -364,3 +364,12 @@ def test_no_pnl_columns(index):
     # profitability still derivable from prices
     assert converted[0].is_profitable is True
     assert converted[1].is_profitable is False
+
+
+def test_real_trades_carry_size_for_amounts(backtest_run):
+    trades = backtest_run["trades"]
+    converted = trades_to_positions(trades, index=backtest_run["data"].index)
+    for trade, row in zip(converted, trades.itertuples(index=False)):
+        assert trade.position.size == pytest.approx(abs(row.Size))
+        if trade.position.tp is not None:
+            assert trade.position.reward_amount == pytest.approx(abs(row.Size) * trade.position.reward)

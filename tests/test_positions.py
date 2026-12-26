@@ -17,6 +17,13 @@ def _labels(fig):
     return [m for m in fig.center if isinstance(m, Label)]
 
 
+def _dash_is(value, name):
+    """Bokeh normalizes dash names to on/off lists ('solid' -> [])."""
+    lengths = {"solid": [], "dashed": [6], "dotted": [2, 4], "dotdash": [2, 4, 6, 4],
+               "dashdot": [6, 4, 2, 4]}
+    return value == name or value == list(lengths[name])
+
+
 def _label_texts(fig):
     return [label.text for label in _labels(fig)]
 
@@ -343,8 +350,11 @@ def test_entry_only_position(ohlcv):
     assert len(_glyphs(chart.figure, Line)) == 1  # entry line only
     texts = _label_texts(chart.figure)
     assert any("LONG" in text for text in texts)
-    assert not any("SL" in text for text in texts)
-    assert not any("TP" in text for text in texts)
+    # info panel shows placeholders, but no real SL/TP price labels or zones
+    assert not any("SL 98" in text for text in texts)
+    assert not any("TP 107" in text for text in texts)
+    assert not any(text.startswith("Stop ") for text in texts)
+    assert not any(text.startswith("Target ") for text in texts)
 
 
 def test_entry_only_rr_is_dash(ohlcv):
@@ -377,7 +387,7 @@ def test_position_hover_tool(ohlcv):
     ]
     assert len(position_hovers) == 1
     names = [name for name, _ in position_hovers[0].tooltips]
-    assert {"Position", "Entry", "Stop", "Target", "R:R", "PnL (per unit)",
+    assert {"Position", "Entry", "Stop", "Target", "R:R", "Profit", "Loss", "PnL",
             "Entry time", "Exit time", "Exit price"} <= set(names)
 
 
@@ -507,3 +517,294 @@ def test_positions_work_alongside_indicators(ohlcv):
                             entry_time=1, exit_time=10)
     assert len(chart.positions) == 1
     assert len(chart.layout.children) == 3  # price, volume, RSI
+
+
+# ======================================================================
+# TradingView-parity: zones, amounts, info panel, exit handling
+# ======================================================================
+from tradingplot.positions import (
+    position_info_lines,
+    potential_text,
+    realized_pnl_text,
+)
+
+
+def _position_record():
+    return Position(
+        direction="long",
+        entry_price=100.0,
+        sl=95.0,
+        tp=110.0,
+        entry_time="2025-01-06",
+        exit_time="2025-01-20",
+        size=10.0,
+    )
+
+
+def test_take_profit_zone_label_shows_profit_and_pct(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20])
+    texts = _label_texts(chart.figure)
+    # reward = 10 price units = +10% of entry
+    assert any(text.startswith("Target +10.00 (+10.00%)") for text in texts)
+    assert any(text.startswith("Stop -5.00 (-5.00%)") for text in texts)
+
+
+def test_zone_labels_are_separate_from_price_labels(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20])
+    texts = _label_texts(chart.figure)
+    assert any(text == "TP 110.00" for text in texts)      # price label
+    assert any(text.startswith("Target ") for text in texts)  # amount label
+    assert any(text == "SL 95.00" for text in texts)
+    assert any(text.startswith("Stop ") for text in texts)
+
+
+def test_short_zone_labels_mirror(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_short_position(entry=100.0, sl=104.0, tp=96.0,
+                             entry_time=ohlcv.index[10], exit_time=ohlcv.index[20])
+    texts = _label_texts(chart.figure)
+    # potential profit/risk are signed amounts: gains positive, losses negative
+    assert any(text.startswith("Target +4.00 (+4.00%)") for text in texts)
+    assert any(text.startswith("Stop -4.00 (-4.00%)") for text in texts)
+
+
+def test_zone_amounts_use_account_currency_when_sized(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    position = Position(
+        direction="long", entry_price=100.0, sl=95.0, tp=110.0,
+        entry_time=ohlcv.index[10], exit_time=ohlcv.index[20], size=25.0,
+    )
+    chart.add_position(position)
+    texts = _label_texts(chart.figure)
+    # 25 units * 10 reward = 250; 25 units * 5 risk = 125
+    assert any(text.startswith("Target +250.00 (+10.00%)") for text in texts)
+    assert any(text.startswith("Stop -125.00 (-5.00%)") for text in texts)
+
+
+def test_position_size_validation():
+    with pytest.raises(DataValidationError, match="size"):
+        _make(size=-5)
+    with pytest.raises(DataValidationError, match="size"):
+        _make(size=0)
+    with pytest.raises(DataValidationError, match="size"):
+        _make(size="lots")
+
+
+def test_info_panel_contains_all_required_fields(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_position(
+        Position(direction="long", entry_price=100.0, sl=95.0, tp=110.0,
+                 exit_price=107.5, size=10.0,
+                 entry_time=ohlcv.index[10], exit_time=ohlcv.index[20])
+    )
+    box = next(text for text in _label_texts(chart.figure) if "\n" in text)
+    lines = box.split("\n")
+    assert lines[0].startswith("LONG · 1:2.00")
+    assert "Entry 100.00" in lines
+    assert "SL 95.00" in lines
+    assert "TP 110.00" in lines
+    # amounts in account currency (size=10): 10 units x +10 reward, x -5 risk
+    assert "Profit +100.00 (+10.00%)" in lines
+    assert "Loss -50.00 (-5.00%)" in lines
+    assert "PnL +7.50 (+75.00)" in lines  # per-unit and account currency
+    assert any("2025-01-20" in line for line in lines)  # exit timestamp
+
+
+def test_info_panel_pnl_per_unit_without_size(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0, exit_price=103.0,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20])
+    box = next(text for text in _label_texts(chart.figure) if "\n" in text)
+    assert "PnL +3.00" in box
+    assert "(" not in [line for line in box.split("\n") if line.startswith("PnL")][0]
+
+
+def test_short_info_panel(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_short_position(entry=100.0, sl=104.0, tp=96.0, exit_price=97.0,
+                             entry_time=ohlcv.index[10], exit_time=ohlcv.index[20])
+    box = next(text for text in _label_texts(chart.figure) if "\n" in text)
+    assert box.startswith("SHORT · 1:1.00")
+    assert "Profit -" not in box  # potential profit is shown as positive amount
+    assert "Profit +4.00 (+4.00%)" in box
+    assert "Loss -4.00 (-4.00%)" in box
+    assert "PnL +3.00" in box
+
+
+def test_per_zone_alphas(ohlcv):
+    from bokeh.models import Quad
+
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20],
+                            tp_alpha=0.4, sl_alpha=0.1)
+    source = _glyphs(chart.figure, Quad)[0].data_source
+    alphas = dict(zip(source.data["zone"], source.data["fill_alpha"]))
+    assert alphas["risk"] == pytest.approx(0.1)
+    assert alphas["reward"] == pytest.approx(0.4)
+
+
+def test_zone_alpha_default_applies_to_both(ohlcv):
+    from bokeh.models import Quad
+
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20],
+                            zone_alpha=0.3)
+    source = _glyphs(chart.figure, Quad)[0].data_source
+    assert set(float(a) for a in source.data["fill_alpha"]) == {0.3}
+
+
+def test_zone_border_colors(ohlcv):
+    from bokeh.models import Quad
+
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20],
+                            tp_border_color="#00ff00", sl_border_color="#ff0000")
+    source = _glyphs(chart.figure, Quad)[0].data_source
+    borders = dict(zip(source.data["zone"], source.data["line_color"]))
+    assert borders["reward"] == "#00ff00"
+    assert borders["risk"] == "#ff0000"
+
+
+def test_default_zone_borders_follow_theme(ohlcv):
+    from bokeh.models import Quad
+
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20])
+    source = _glyphs(chart.figure, Quad)[0].data_source
+    borders = dict(zip(source.data["zone"], source.data["line_color"]))
+    assert borders["reward"] == tp.DARK.bull_color
+    assert borders["risk"] == tp.DARK.bear_color
+
+
+def test_entry_line_distinct_styling(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20])
+    lines = _glyphs(chart.figure, Line)
+    entry = next(line for line in lines if line.data_source.data["y"][0] == pytest.approx(100.0))
+    assert _dash_is(entry.glyph.line_dash, "solid")
+    assert entry.glyph.line_color == tp.DARK.text
+    assert entry.glyph.line_width == pytest.approx(1.5)
+    # SL/TP stay dashed and thinner
+    sl = next(line for line in lines if line.data_source.data["y"][0] == pytest.approx(95.0))
+    assert _dash_is(sl.glyph.line_dash, "dashed")
+
+
+def test_custom_entry_line(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20],
+                            entry_line_color="#ffffff", entry_line_style="dotdash",
+                            entry_line_width=2.5)
+    entry = next(
+        line for line in _glyphs(chart.figure, Line)
+        if line.data_source.data["y"][0] == pytest.approx(100.0)
+    )
+    assert entry.glyph.line_color == "#ffffff"
+    assert _dash_is(entry.glyph.line_dash, "dotdash")
+    assert entry.glyph.line_width == pytest.approx(2.5)
+
+
+def test_exit_marker_rendered(ohlcv):
+    from bokeh.models import Scatter
+
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0, exit_price=105.5,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20])
+    scatters = _glyphs(chart.figure, Scatter)
+    assert len(scatters) == 1
+    source = scatters[0].data_source
+    assert source.data["y"][0] == pytest.approx(105.5)
+    assert source.data["x"][0] == ohlcv.index[20]  # at the actual exit candle
+    assert "Exit 105.50" in source.data["label"][0]
+
+
+def test_exit_marker_suppressible(ohlcv):
+    from bokeh.models import Scatter
+
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0, exit_price=105.5,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20],
+                            show_exit_marker=False)
+    assert _glyphs(chart.figure, Scatter) == []
+    chart2 = tp.Chart(ohlcv, volume=False)
+    chart2.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                             entry_time=ohlcv.index[10], exit_time=ohlcv.index[20])
+    assert _glyphs(chart2.figure, Scatter) == []  # no exit price -> no marker
+
+
+def test_show_labels_gates_all_layers(ohlcv):
+    from bokeh.models import Label as BokehLabel, Scatter
+
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0, exit_price=105.5,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20],
+                            show_labels=False)
+    assert _labels(chart.figure) == []
+    assert _glyphs(chart.figure, Scatter) == []
+    # zones and lines remain
+    assert len(_glyphs(chart.figure, Quad)) == 1
+    assert len(_glyphs(chart.figure, Line)) == 4
+
+
+def test_selective_layers(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                            entry_time=ohlcv.index[10], exit_time=ohlcv.index[20],
+                            show_zone_labels=True, show_info_box=False)
+    texts = _label_texts(chart.figure)
+    assert any(text.startswith("Target ") for text in texts)
+    assert not any("\n" in text for text in texts)  # no info panel
+
+
+def test_invalid_zone_style_options(ohlcv):
+    chart = tp.Chart(ohlcv, volume=False)
+    with pytest.raises(ValueError, match="tp_alpha"):
+        chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                                entry_time=1, exit_time=2, tp_alpha=1.5)
+    with pytest.raises(ValueError, match="sl_alpha"):
+        chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                                entry_time=1, exit_time=2, sl_alpha=0)
+    with pytest.raises(ValueError, match="border_width"):
+        chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                                entry_time=1, exit_time=2, border_width=0)
+    with pytest.raises(ValueError, match="style must be one of"):
+        chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                                entry_time=1, exit_time=2, entry_line_style="wavy")
+    with pytest.raises(ValueError, match="entry_line_width"):
+        chart.add_long_position(entry=100.0, sl=95.0, tp=110.0,
+                                entry_time=1, exit_time=2, entry_line_width=-1)
+
+
+# ----------------------------------------------------------------------
+# text helpers
+# ----------------------------------------------------------------------
+def test_potential_text_fallbacks():
+    position = Position(direction="long", entry_price=100.0,
+                        entry_time="2025-01-06", exit_time="2025-01-20")
+    assert potential_text(position, "profit", "{:,.2f}") is None
+    assert potential_text(position, "loss", "{:,.2f}") is None
+    with pytest.raises(ValueError):
+        potential_text(position, "bogus", "{:,.2f}")
+
+
+def test_realized_pnl_text_none_without_exit():
+    position = Position(direction="long", entry_price=100.0,
+                        entry_time="2025-01-06", exit_time="2025-01-20")
+    assert realized_pnl_text(position, "{:,.2f}") is None
+
+
+def test_info_lines_helper():
+    lines = position_info_lines(_position_record())
+    assert lines[0] == "LONG · 1:2.00"
+    assert "Profit +100.00 (+10.00%)" in lines  # size=10 -> currency amounts
+    assert "Loss -50.00 (-5.00%)" in lines
+

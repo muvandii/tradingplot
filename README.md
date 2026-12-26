@@ -131,26 +131,40 @@ chart.add_short_position(entry=101.5, sl=104, tp=97,
                          entry_time="2025-03-10", exit_time="2025-03-24")
 ```
 
-Each position draws:
+Each position replicates the TradingView tool:
 
-- a translucent **risk zone** (red, entry → SL) and **reward zone** (green,
-  entry → TP), spanning from the entry candle to the exit candle,
-- horizontal **entry / SL / TP lines** (and a dotted exit line when
-  `exit_price` is given),
-- **price labels** plus a direction box with the risk-to-reward ratio
-  (`LONG · 1:2.00`) and the entry → exit timestamps,
-- a hover readout over the zones with entry/SL/TP, R:R, per-unit PnL and
-  times.
+- **Take-profit zone** — green translucent rectangle from entry to TP,
+  spanning entry candle → exit candle, labeled `Target +20.00 (+0.82%)`
+  (potential profit in account currency when a `size` is given, otherwise
+  price units, plus the percentage reward).
+- **Stop-loss zone** — red translucent rectangle from entry to SL over the
+  same span, labeled `Stop -10.00 (-0.41%)` (potential loss + percentage
+  risk).
+- **Entry line** — a distinct solid horizontal line separating the two
+  zones, showing the entry price.
+- **Position information panel** — LONG/SHORT, R:R ratio, entry, SL and TP
+  prices, potential profit, potential loss, the realized PnL when an exit
+  price is known, and the entry → exit timestamps.
+- **Exit handling** — both rectangles always end at the actual exit candle;
+  the actual exit price gets its own marker and label.  Planned TP/SL
+  levels are preserved at their original prices, so an exit between them
+  stays visually distinguishable.
+- For **longs** the TP zone is above and the SL zone below the entry; for
+  **shorts** they mirror.  Positions without SL/TP simply omit the missing
+  zone (entry-only positions draw the entry line and info panel only).
+  Multiple overlapping positions are supported.
 
-Rules: for longs `sl < entry < tp`; for shorts `tp < entry < sl`; either may
-be `None` (entry-only positions simply omit the missing zone/line).  Levels
-can also be given as integer **bar indices** into the chart data.  Multiple
-overlapping positions are supported.  Rendering options: `zone_alpha`,
-`line_width`, `price_format` (e.g. `"{:.0f}"`), `show_labels`, `label`.
+Appearance options: `zone_alpha` / `tp_alpha` / `sl_alpha` (per-zone
+opacity), `tp_border_color` / `sl_border_color` / `border_width`,
+`entry_line_color` / `entry_line_style` / `entry_line_width`, `line_width`,
+`price_format` (e.g. `"{:.0f}"`), `label`, and layer switches
+`show_labels`, `show_zone_labels`, `show_info_box`, `show_exit_marker`.
+Hovering a zone shows the full trade readout.
 
 Lower-level usage passes a `tradingplot.Position` instance to
-`chart.add_position(...)`; the model exposes `risk`, `reward`, `rr`, `pnl`
-and `is_profitable` properties, ready for reuse in analysis code.
+`chart.add_position(...)`; the model exposes `risk`, `reward`, `rr`,
+`risk_pct`, `reward_pct`, `risk_amount`, `reward_amount`, `pnl`,
+`pnl_amount` and `is_profitable`, ready for reuse in analysis code.
 
 ## Backtesting integration
 
